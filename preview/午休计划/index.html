@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="mist">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><title>午睡听书 · 午休计划设计预览</title>
+<link rel="icon" type="image/png" href="图标/午睡听书.png">
+<link rel="stylesheet" href="design.css"><script src="preview.js" defer></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="historyIcon" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a9 9 0 1 1 1.7 7.7M3 5.7V10h4.4M12 7v5l3.2 2"/></g></symbol>
+<symbol id="settingsIcon" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9.6 3.8.4-1h4l.4 1 1.1 1.5 1.7.1 1.1-.2 2 3.5-.7.9-.8 1.6.8 1.6.7.9-2 3.5-1.1-.2-1.7.1-1.1 1.5-.4 1h-4l-.4-1-1.1-1.5-1.7-.1-1.1.2-2-3.5.7-.9.8-1.6-.8-1.6-.7-.9 2-3.5 1.1.2 1.7-.1Z" transform="translate(0 .8)"/><circle cx="12" cy="12" r="3.3"/></g></symbol>
+<symbol id="playIcon" viewBox="0 0 20 20"><path fill="currentColor" d="M4.9 2.5a.9.9 0 0 1 1.4-.7l10.5 7.5a.9.9 0 0 1 0 1.4L6.3 18.2a.9.9 0 0 1-1.4-.7Z"/></symbol>
+<symbol id="stopIcon" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="1.8" fill="currentColor"/></symbol>
+<symbol id="backIcon" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</defs></svg>
+<div class="desk">
+<header class="workbar" aria-label="设计预览工具">
+<div class="worktitle"><strong>设计预览</strong><span>模拟播放与闹钟</span></div>
+<div class="seg" role="group" aria-label="预览窗口"><button data-width="cover" aria-pressed="false">外屏</button><button data-width="open" aria-pressed="true">展开</button></div>
+<label class="tool"><span>配色</span><select id="palette"><option value="mist">雾蓝灰</option><option value="wine">深酒红</option></select></label>
+<label class="tool"><span>开始时间</span><select id="clockPick"><option>12:20</option><option>12:30</option><option selected>12:35</option><option>12:40</option><option>12:50</option><option>13:02</option><option>13:04</option></select></label>
+<label class="tool"><span>场景</span><select id="example"><option value="">选择演示</option><option value="start">开始播放</option><option value="call">模拟来电</option><option value="endCall">通话结束</option><option value="disconnected">断开耳机</option><option value="connected">耳机重连</option><option value="oneMinute">快进 1 分钟</option><option value="finish">到停播时刻</option><option value="fail">模拟设闹钟失败</option><option value="reset">还原示例</option></select></label>
+</header>
+<main class="device" id="device" data-width="open">
+<div class="screen" id="screen">
+<header class="top" id="top"><div class="brand"><span class="brand-mark" aria-hidden="true"><img src="图标/图标.svg" alt=""></span><h1>午睡听书</h1></div>
+<nav><button class="icon" id="historyButton" aria-label="收听记录" title="收听记录"><svg aria-hidden="true"><use href="#historyIcon"/></svg></button><button class="icon" id="settingsButton" aria-label="午睡设置" title="午睡设置"><svg aria-hidden="true"><use href="#settingsIcon"/></svg></button></nav></header>
+<div class="grid" id="home">
+<div class="left">
+<section class="plan" aria-labelledby="planTitle"><div class="art"><img id="folio" src="folio-mist.webp" alt=""><div class="shade"></div><div class="plan-top"><h2 id="planTitle">本次午休</h2><div class="metric"><strong id="minutes">22</strong><span id="durationLabel">分钟听书</span></div><p class="hero-message" id="heroMessage" hidden></p></div></div>
+<div class="plan-body">
+<div class="timeline" aria-hidden="true"><i id="listeningLine"></i><i class="quiet-line"></i></div>
+<div class="clocks"><div><span id="stopLabel">停书</span><strong id="stopAt">12:57</strong></div><div><span id="alarmLabel">计划响铃</span><strong id="ringAt">13:03</strong></div></div><div class="quiet" id="quiet">安静 6 分钟</div>
+</div></section>
+<div class="notice" id="notice" hidden><p id="noticeText" role="status"></p><div class="notice-actions"><button id="noticeAction" type="button" class="soft" hidden></button><button id="alarmCancel" type="button" class="plain" hidden>取消本次闹钟</button></div></div></div>
+<section class="book"><div class="bookline"><h2>当前有声书</h2><button id="replaceBook" type="button" class="plain">更换音频</button></div>
+<h3>示例有声书</h3><p class="chapter" id="chapter">第 5 集 · 片段五</p>
+<div class="progress" aria-hidden="true"><i id="bookProgress"></i></div><div class="positions"><div><span id="lastLabel">上次播到</span><strong id="position">50:00</strong></div><div><span>全书</span><strong>2:40:00</strong></div></div>
+<p class="playState" id="playState" aria-live="polite" hidden></p>
+<button class="primary play" id="play"><svg aria-hidden="true"><use id="buttonSymbol" href="#playIcon"/></svg><span id="playText">从书内 40:00 续听</span></button></section>
+</div>
+<section class="history" id="history" hidden><button type="button" class="return plain" id="back"><svg aria-hidden="true"><use href="#backIcon"/></svg>返回听书</button><h2>收听记录</h2><div id="events"></div></section>
+</div>
+</main>
+</div>
+<dialog id="prefs"><form id="prefsForm"><h2>午睡设置</h2><p class="intro">保存后，从下一次开始生效。</p><div class="fieldgroup" id="inputs"></div><div class="actions"><button type="button" class="plain" id="closePrefs">取消</button><button type="submit" class="primary">保存设置</button></div></form></dialog>
+<dialog id="importInfo"><h2>更换音频</h2><p class="intro">正式应用可以选择文件夹或多个音频。本设计稿使用示例书籍。</p><div class="actions"><button id="closeImport" class="primary">知道了</button></div></dialog>
+</body></html>

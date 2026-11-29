@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>午睡听书 · 午后书页</title>
+<style>
+:root{--paper:#f9f5e9;--ink:#233e34;--mute:#5c665b;--green:#294e3e;--brick:#994c31;--rule:#d5d0bd;--serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC",STSong,SimSun,Georgia,serif;color-scheme:light;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--paper)}button,input{font:inherit;color:inherit}button{cursor:pointer;min-height:48px;min-width:48px;border:0;background:none;padding:0 10px}button:focus-visible,input:focus-visible{outline:3px solid var(--brick);outline-offset:2px}button:disabled{cursor:default;opacity:.6}[hidden]{display:none!important}
+.page{max-width:1012px;margin:0 auto;padding:0 clamp(17px,4vw,40px) 28px}
+header{display:flex;align-items:center;justify-content:space-between;min-height:67px;border-bottom:1px solid #939f8e;margin-bottom:15px}
+.logo{display:flex;gap:8px;align-items:center;font:700 22px/1 var(--serif);letter-spacing:.04em}
+.logo svg{width:26px;height:28px;color:var(--green)}
+.utility{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 2px 0 10px;color:var(--green);font-size:13px;font-weight:600}
+.ico{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.spread{display:grid;gap:23px;align-items:start}.player,.settings{min-width:0}
+.plate{isolation:isolate;position:relative;overflow:hidden;display:grid;place-items:center;height:clamp(162px,47vw,211px);background:linear-gradient(120deg,#d9d1b3 1%,#eee6cd 49%,#d2c29d 100%);border:1px solid #d8cdb2;border-radius:3px}
+.plate::before{content:"";position:absolute;inset:-25%;z-index:-1;background:linear-gradient(125deg,transparent 24%,#fff9dd82 25%,#fff8de75 35%,transparent 35.7%,transparent 38%,#fff9e07a 38.5%,#fff9e03d 47%,transparent 47.6%);filter:blur(1.7px)}
+.plate::after{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;background:repeating-linear-gradient(0deg,#55411807 0 1px,transparent 1px 3px);mix-blend-mode:multiply;opacity:.45}
+.cover{position:relative;aspect-ratio:0.72;height:78%;transform:perspective(650px) rotateY(-13deg) rotateZ(-6.5deg) skewY(-1deg);border:1px solid #314737;border-radius:1px 3px 3px 2px;background:#334c3d;box-shadow:2px 2px 0 #d0bda0,3px 3px 0 #998769,5px 4px 0 #ddcfae,6px 5px 0 #786c52,10px 13px 12px #3e3b2570,17px 20px 22px #51472946}
+.cover::before{content:"";position:absolute;z-index:4;left:3px;inset-block:0;width:4px;border-left:1px solid #82907b94;border-right:1px solid #202f25;box-shadow:1px 0 3px #15281c8a}
+.cover-art{position:absolute;inset:6px 5px 6px 10px;overflow:hidden;border:1px solid #c4b78c;background:#f8efcf}
+.cover-art img{width:100%;height:100%;object-fit:cover;object-position:70% center;filter:saturate(.78);display:block}
+.book-name{writing-mode:vertical-rl;position:absolute;inset:5px auto auto 6px;color:#283e32;background:#faf3d9;border:1px solid #b4ac88;padding:5px 1px;font:700 clamp(13px,3.9vw,18px)/1.08 var(--serif);letter-spacing:.03em;max-height:97%;white-space:nowrap;box-shadow:1px 1px 1px #776c4f3d}
+.chapter{display:flex;align-items:baseline;gap:12px;margin:13px 0 8px}.chapter .episode{font-size:13px;color:var(--brick);font-weight:650;white-space:nowrap}.chapter h1{margin:0;font:700 32px/1.22 var(--serif);letter-spacing:.07em}
+.times{display:flex;justify-content:space-between;gap:5px;font-size:12px;color:var(--mute)}
+.meter{width:100%;height:3px;background:#dcd8c7;margin:6px 0 13px;overflow:hidden}.meter i{display:block;height:100%;width:35.19%;background:var(--green)}
+.cta{display:flex;align-items:center;justify-content:center;gap:10px;border-radius:3px;background:var(--green);color:#fffaf0;width:100%;font-weight:600;font-size:16px;min-height:52px}
+.resume{color:var(--mute);font-size:13px;text-align:center;margin:8px 0 0}.resume b{color:var(--ink);font-weight:650}
+.settings{border-top:1px solid #939f8e;padding-top:12px}.settings h2,.record-title{font:700 23px/1.3 var(--serif);margin:0 0 8px;letter-spacing:.035em}
+.field{padding:4px 0 6px;border-bottom:1px solid var(--rule)}
+.field-head{display:flex;align-items:center;justify-content:space-between;gap:3px}
+.field-name{color:var(--mute);font-size:14px;margin-right:5px}
+.edit{color:var(--green);padding:0 4px;font-size:13px;display:inline-flex;align-items:center;gap:3px;font-weight:600}.edit .ico{height:13px;width:13px}
+.field-value{font-family:var(--serif);font-size:21px;font-weight:700;color:var(--ink);white-space:nowrap}
+.options{display:flex;gap:4px}.options button{position:relative;flex:1;min-width:0;min-height:48px;color:var(--mute);background:none;font:600 16px/1 Georgia,"Songti SC",serif;isolation:isolate}.options button:before{content:"";position:absolute;inset:4px 0;border:1px solid var(--rule);z-index:-1;border-radius:3px}.options button[aria-pressed=true]{color:#fffaf0}.options button[aria-pressed=true]:before{border-color:var(--green);background:var(--green)}
+.hint{font-size:13px;color:var(--brick);margin:9px 0}
+@media(min-width:650px){.page{padding-bottom:45px}header{min-height:76px;margin-bottom:24px}.spread{grid-template-columns:minmax(0,1.13fr) minmax(0,.87fr);gap:clamp(26px,5vw,54px)}.plate{height:clamp(200px,28vw,264px)}.cover{height:80%}.book-name{font-size:20px}.chapter{margin:17px 0 13px}.chapter h1{font-size:38px}.settings{border-top:none;padding-top:0}.settings h2{margin:0 0 9px}.field{padding:8px 0 12px}.options{gap:6px}}
+@media(max-width:342px){.page{padding-inline:14px}.field-value{font-size:19px}.chapter h1{font-size:29px}.logo{font-size:21px}}
+#history{max-width:650px;margin:auto}.record-title{margin:5px 0 22px;font-size:29px}.date{font:600 14px/1.4 var(--serif);color:var(--brick);margin:16px 0 7px}.record{border-top:1px solid #939f8e;border-bottom:1px solid var(--rule);padding:14px 0;display:grid;gap:4px}.record strong{font:700 21px/1.4 var(--serif)}.record p{color:var(--mute);font-size:14px;margin:0}.replay{justify-self:start;color:var(--green);padding-left:0;font-weight:650}.replay span{border-bottom:1px solid currentColor}
+dialog{width:min(330px,calc(100vw - 36px));border:1px solid var(--rule);border-radius:6px;background:var(--paper);padding:22px;color:var(--ink);box-shadow:0 15px 60px #202d2750}dialog::backdrop{background:#26362c66}dialog h2{font:700 24px/1.25 var(--serif);margin:0 0 12px}dialog label{font-size:14px;color:var(--mute)}dialog input{display:block;width:100%;margin:8px 0 12px;padding:8px;border:1px solid #9caa92;background:#fffdf4;border-radius:2px;font-size:20px}
+.dialog-actions{display:flex;gap:8px;justify-content:flex-end}.dialog-actions button{font-size:14px}.dialog-actions .save{background:var(--green);color:white;border-radius:3px;padding:0 18px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+<symbol id="clock" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.7 7.2M3 5.8v4.8h4.8M12 7.2v5l3.9 2.1"/></symbol>
+<symbol id="edit" viewBox="0 0 24 24"><path d="m5 17 1-4L16.8 2.9l3.5 3.6L9.5 17zM4 21h15"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z" fill="currentColor" stroke="none"/></symbol><symbol id="pause" viewBox="0 0 24 24"><path d="M7 5v14m9-14v14" stroke-width="3.8"/></symbol></defs></svg>
+<main class="page"><header><div class="logo"><svg class="ico" viewBox="0 0 28 31" aria-hidden="true"><path d="M3 14c4-.4 7.8.9 11 3.9 3.2-3 7-4.3 11-3.9v10.5c-4-.4-7.8.9-11 3.4-3.2-2.5-7-3.8-11-3.4zM14 18v9M8.8 11.6a5.2 5.2 0 1 1 10.4 0" /><path d="M14 1v2M5.6 4.9l1.4 1.3m15.4-1.3L21 6.2" stroke="#994c31"/></svg>午睡听书</div><button id="historyButton" class="utility"><svg class="ico"><use href="#clock"/></svg>收听记录</button><button id="backButton" class="utility" hidden><svg class="ico"><use href="#back"/></svg>返回听书</button></header>
+<div id="home" class="spread"><section class="player" aria-label="播放器">
+<div class="plate"><div class="cover"><div class="cover-art"><img src="../../../app/src/main/res/drawable-nodpi/noon_landscape.webp" alt=""><span class="book-name">示例有声书</span></div></div></div>
+<div class="chapter"><span class="episode">第 5 集</span><h1>片段五</h1></div><div class="times"><span><span id="posLabel">上次听到</span> <b id="position">56:18</b></span><span>全书 2:40:00</span></div><div class="meter"><i id="progress"></i></div>
+<button class="cta" id="playButton"><svg class="ico" aria-hidden="true"><use id="playIcon" href="#play"/></svg><span id="playText">开始午睡听书</span></button><p class="resume"><span id="cueLabel">本次将从</span> <b id="cueValue">46:18</b> <span id="cueTail">开始</span></p>
+</section><section class="settings"><h2>午睡设置</h2><div id="fields"></div><p class="hint" id="hint" hidden>回退时间较长，下次可能会重听同一段。</p></section></div>
+<section id="history" hidden><h1 class="record-title">收听记录</h1><div id="recordList"></div></section>
+</main>
+<dialog id="dialog"><form id="editForm"><h2 id="dialogTitle"></h2><label><span id="range"></span><input type="number" id="value" inputmode="numeric" required step="1"></label><div class="dialog-actions"><button type="button" id="cancel">取消</button><button class="save">保存</button></div></form></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const fields={listen:{name:'播放时长',v:20,options:[10,15,20,30],min:1,max:120},rewind:{name:'下次回退',v:10,options:[0,5,10,15],min:0,max:60}};
+const total=9600;let position=3378,playing=false,anchor=0,started=0,goal=0,editing='';
+const fmt=s=>{s=Math.max(0,Math.floor(s));let h=Math.floor(s/3600),m=Math.floor(s/60)%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0')};
+for(const [key,field] of Object.entries(fields)){
+ const block=document.createElement('section');block.className='field';block.innerHTML='<div class="field-head"><div><span class="field-name">'+field.name+'</span><strong class="field-value" id="'+key+'Value"></strong></div><button class="edit" aria-label="自定义'+field.name+'"><svg class="ico" aria-hidden="true"><use href="#edit"/></svg>自定义</button></div><div class="options" role="group" aria-label="'+field.name+'"></div>';
+ block.querySelector('.edit').onclick=()=>{editing=key;$('dialogTitle').textContent='自定义'+field.name;$('range').textContent='分钟数（'+field.min+'–'+field.max+'）';const i=$('value');i.min=field.min;i.max=field.max;i.value=field.v;$('dialog').showModal();i.select()};
+ const opts=block.querySelector('.options');for(const n of field.options){const b=document.createElement('button');b.type='button';b.textContent=n;b.setAttribute('aria-label',n===0?'不回退':n+' 分钟');b.onclick=()=>{field.v=n;render()};opts.append(b)}
+ $('fields').append(block);field.el=block;
+}
+$('cancel').onclick=()=>$('dialog').close();$('editForm').onsubmit=e=>{e.preventDefault();fields[editing].v=Number($('value').value);$('dialog').close();render()};
+const entries=[{day:'11月28日',start:'12:36',end:'12:56',from:2178,to:3378}];
+function drawRecords(){$('recordList').replaceChildren();for(const entry of entries){const d=document.createElement('h2');d.className='date';d.textContent=entry.day;const rec=document.createElement('article');rec.className='record';rec.innerHTML='<strong>'+entry.start+' – '+entry.end+'</strong><p>示例有声书 · 全书 '+fmt(entry.from)+' → '+fmt(entry.to)+'</p><button class="replay"><span>从这次起点播放</span></button>';const replay=rec.querySelector('button');replay.disabled=playing;replay.onclick=()=>{showHistory(false);start(entry.from)};$('recordList').append(d,rec)}}
+function showHistory(on){$('history').hidden=!on;$('home').hidden=on;$('historyButton').hidden=on;$('backButton').hidden=!on;if(on)drawRecords();window.scrollTo(0,0)}
+$('historyButton').onclick=()=>showHistory(true);$('backButton').onclick=()=>showHistory(false);
+function render(){for(const [key,f] of Object.entries(fields)){$(key+'Value').textContent=f.v?f.v+' 分钟':'不回退';f.el.querySelector('.edit').disabled=playing;f.el.querySelectorAll('.options button').forEach((b,i)=>{b.disabled=playing;b.setAttribute('aria-pressed',String(f.v===f.options[i]))})}
+$('hint').hidden=fields.rewind.v<fields.listen.v;$('posLabel').textContent=playing?'当前位置':'上次听到';$('position').textContent=fmt(position);$('progress').style.width=100*position/total+'%';$('playIcon').setAttribute('href',playing?'#pause':'#play');$('playText').textContent=playing?'暂停收听':'开始午睡听书';$('cueLabel').textContent=playing?'距离停止':'本次将从';$('cueValue').textContent=fmt(playing?goal-position:Math.max(0,position-fields.rewind.v*60));$('cueTail').textContent=playing?'':'开始'}
+function start(from){anchor=Math.min(total,Math.max(0,from));position=anchor;started=Date.now();goal=Math.min(total,anchor+fields.listen.v*60);playing=true;render()}
+function stop(){const end=Date.now();const time=v=>new Date(v).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});entries.unshift({day:new Date(started).toLocaleDateString('zh-CN',{month:'long',day:'numeric'}),start:time(started),end:time(end),from:anchor,to:position});playing=false;render();if(!$('history').hidden)drawRecords()}
+$('playButton').onclick=()=>playing?stop():start(position>=total?0:Math.max(0,position-fields.rewind.v*60));
+setInterval(()=>{if(!playing)return;position=Math.min(goal,anchor+Math.floor((Date.now()-started)/1000));if(position===goal)stop();else render()},500);
+render();
+</script></body></html>

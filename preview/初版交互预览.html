@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>午睡听书 · 界面预览</title>
+<style>
+:root {
+  --paper: #faf8f1; --ink: #223e34; --green: #356854; --muted: #54685f;
+  --pale: #e4ecdf; --line: #d9e0d3; --white: #fffef9;
+  font-family: Roboto, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  color: var(--ink); background: #eeeee6; font-synthesis: none;
+}
+* { box-sizing: border-box; }
+body { min-width: 0; margin: 0; }
+button, select, input { font: inherit; }
+button, select { cursor: pointer; }
+button { color: var(--green); border: 0; background: transparent; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #bc854b; outline-offset: 3px; }
+button:disabled { cursor: default; opacity: .59; }
+h1, h2, h3, p { margin: 0; }
+[hidden] { display: none !important; }
+.workbench { width: min(952px, 100%); margin: 0 auto; padding: 0 24px 34px; }
+.toolbar { display: flex; align-items: center; gap: 9px 15px; flex-wrap: wrap; min-height: 68px; padding: 12px 2px; }
+.toolbar-label { display: flex; flex-direction: column; gap: 2px; margin-right: auto; }
+.toolbar-label strong { font-size: 14px; font-weight: 650; }
+.toolbar-label small { font-size: 11px; color: var(--muted); }
+.width-controls { display: flex; border: 1px solid #cfd6c9; border-radius: 9px; padding: 2px; }
+.width-controls button { padding: 6px 12px; border-radius: 6px; font-size: 13px; line-height: 1.4; }
+.width-controls button[aria-pressed="true"] { background: var(--white); color: var(--ink); box-shadow: 0 1px 4px #223e3419; }
+.toolbar select { border: 1px solid #cfd6c9; border-radius: 8px; color: var(--ink); background: transparent; padding: 7px 6px; font-size: 13px; }
+.shell { container: screen / inline-size; width: 100%; margin-inline: auto; border: 1px solid #d4d9cd; border-radius: 26px; overflow: clip; background: var(--paper); box-shadow: 0 12px 39px #4854420c; }
+.shell[data-width="cover"] { max-width: 376px; }
+.app { padding: 16px 20px 28px; }
+.app-header, .header-name, .card-top, .metric-row, .position, .history-top, .dialog-actions { display: flex; align-items: center; }
+.app-header { justify-content: space-between; column-gap: 8px; margin-bottom: 18px; }
+.header-name { gap: 10px; min-width: 0; }
+.mark { display: block; width: 40px; height: 40px; flex: 0 0 40px; }
+h1 { font-size: 26px; font-weight: 650; letter-spacing: -.035em; line-height: 1.35; }
+.btn, .small-btn, .chip { font-weight: 550; min-height: 48px; line-height: 1.35; }
+.btn { padding: 10px 14px; border-radius: 14px; width: 100%; font-size: 15px; }
+.btn.primary { color: white; background: var(--green); }
+.btn.secondary, .small-btn, .chip { background: #f1f4ed; border: 1px solid var(--line); color: var(--ink); }
+.btn.secondary { margin-top: 8px; }
+.small-btn { border-radius: 14px; padding: 4px 13px; font-size: 14px; white-space: nowrap; }
+.btn.secondary, .small-btn { color: var(--green); background: var(--pale); border: 0; }
+#replace, .field .small-btn { background: transparent; color: var(--green); }
+.chip { background: var(--paper); color: var(--green); }
+#play, #history-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+#play::before { content: ""; display: block; width: 0; height: 0; border-block: 6px solid transparent; border-left: 9px solid currentColor; }
+#play[data-playing="true"]::before { width: 3px; height: 11px; border: 0; border-inline: 3px solid currentColor; }
+#history-btn::before { content: ""; width: 13px; height: 13px; border: 1.5px solid currentColor; border-radius: 50%; background: linear-gradient(currentColor,currentColor) 49% 36% / 1.5px 4px no-repeat, linear-gradient(31deg,transparent 22%, currentColor 29% 61%, transparent 68%) 67% 55% / 4px 3px no-repeat; }
+button:not(:disabled):hover { filter: brightness(.97); }
+.home-grid { display: grid; align-items: start; gap: 16px; }
+.card { background: var(--white); border: 1px solid var(--line); border-radius: 22px; }
+.player { overflow: hidden; container-type: inline-size; }
+.landscape { display: block; width: 100%; height: clamp(106px, 40cqw, 210px); object-fit: cover; }
+.player-body { padding: 18px 20px 20px; }
+#book { padding-top: 9px; }
+.settings { padding: 20px; }
+.card-top { justify-content: space-between; gap: 8px; }
+.chapter-no { font-size: 13px; font-weight: 650; color: var(--green); }
+.book-name, .empty-title { font-size: 27px; font-weight: 650; line-height: 1.4; letter-spacing: -.035em; margin-top: 3px; overflow-wrap: anywhere; }
+.chapter-title, .helper { font-size: 15px; color: var(--muted); line-height: 1.55; }
+.chapter-title { margin-top: 4px; }
+.helper { margin: 7px 0 18px; }
+.progress { margin: 17px 0 8px; height: 6px; border-radius: 9px; background: var(--line); overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--green); border-radius: inherit; }
+.position { align-items: flex-start; flex-wrap: wrap; justify-content: space-between; column-gap: 10px; font-size: 12px; line-height: 1.55; color: var(--muted); font-variant-numeric: tabular-nums; }
+.resume { margin: 15px 0 11px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.resume.playing { color: var(--green); font-weight: 600; }
+#play { min-height: 52px; font-size: 16px; }
+.settings h2 { font-size: 21px; font-weight: 650; letter-spacing: -.025em; margin-bottom: 16px; }
+.field + .field { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.field .field-label { flex: 1; }
+.field h3 { font-size: 14px; color: var(--muted); font-weight: 550; }
+.metric-row { justify-content: space-between; gap: 8px; margin: 2px 0 8px; }
+.metric { font-size: 24px; font-weight: 620; color: var(--ink); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.metric small { font-size: inherit; font-weight: inherit; margin-left: 5px; }
+.presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.chip { min-width: 0; padding: 2px; border-radius: 14px; font-size: 14px; }
+.chip[aria-pressed="true"] { background: var(--green); color: white; border-color: var(--green); }
+#repeat { margin-top: 13px; line-height: 1.45; color: var(--muted); font-size: 13px; }
+.history { display: grid; gap: 12px; }
+.history-body { max-width: 640px; margin: 0 auto; }
+.history-top { justify-content: space-between; gap: 12px; }
+.history-title { font-size: 30px; margin-bottom: 18px; }
+.day { color: var(--muted); font-size: 14px; font-weight: 550; }
+.history-point { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; font-size: 15px; }
+.history-point>span { flex: none; border-radius: 7px; padding: 3px 6px; background: var(--pale); color: var(--green); font-size: 12px; font-weight: 600; }
+.history-point strong { font-weight: 570; }
+.history article { padding: 19px; }
+.history article h2 { font-size: 20px; line-height: 1.45; }
+.history article p { margin: 4px 0; line-height: 1.5; }
+.history hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.history .secondary { margin-top: 13px; }
+.subtle { color: var(--muted); font-size: 13px; }
+dialog { width: min(355px, calc(100% - 32px)); padding: 23px; color: var(--ink); background: var(--white); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 8px 40px #16332520; }
+dialog::backdrop { background: #1833243e; }
+dialog h2 { font-size: 20px; line-height: 1.45; margin-bottom: 10px; }
+dialog p { font-size: 14px; color: var(--muted); line-height: 1.55; }
+dialog input { display: block; width: 100%; margin: 16px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--paper); }
+.dialog-actions { margin-top: 19px; justify-content: flex-end; gap: 8px; }
+.dialog-actions .btn { width: auto; min-width: 68px; }
+@container screen (min-width: 676px) {
+
+  .home-grid { grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); }
+
+}
+@media (max-width: 530px) {
+  .workbench { padding: 0 7px 10px; }
+  .toolbar { min-height: 60px; padding: 6px 4px; gap: 5px; }
+  .width-controls button { padding: 6px 8px; }
+  .shell { border-radius: 17px; }
+}
+@container screen (max-width: 345px) {
+  .app { padding-inline: 12px; }
+  .player-body, .settings { padding: 14px; }
+  h1 { font-size: 23px; }
+  .header-name { gap: 5px; }
+  .small-btn { padding-inline: 8px; }
+}
+body.capture { background: var(--paper); }
+.capture .workbench { width: 100%; padding: 0; }
+.capture .toolbar { display: none; }
+.capture .shell { border: 0; border-radius: 0; box-shadow: none; }
+</style>
+</head>
+<body>
+<main class="workbench">
+  <aside class="toolbar" aria-label="预览工具">
+    <div class="toolbar-label"><strong>界面预览</strong><small>示例数据 · 无音频</small></div>
+    <div class="width-controls" role="group" aria-label="屏幕宽度">
+      <button type="button" data-width="cover" aria-pressed="false">外屏</button>
+      <button type="button" data-width="open" aria-pressed="true">展开</button>
+    </div>
+    <select id="scene" aria-label="预览场景">
+      <option value="ready">已导入</option><option value="playing">播放中</option>
+      <option value="empty">首次打开</option><option value="history">收听记录</option>
+    </select>
+  </aside>
+  <section class="shell" id="screen" data-width="open" aria-label="应用界面">
+    <div class="app" id="home">
+      <header class="app-header">
+        <div class="header-name"><canvas class="mark" id="mark" width="108" height="108" aria-hidden="true"></canvas><h1>午睡听书</h1></div>
+        <button class="small-btn" id="history-btn">收听记录</button>
+      </header>
+      <div class="home-grid">
+        <section class="card player">
+          <img class="landscape" src="../app/src/main/res/drawable-nodpi/noon_landscape.webp" alt="">
+          <div class="player-body" id="book">
+            <div class="card-top"><span class="chapter-no" id="chapter-no"></span><button class="small-btn" id="replace">更换音频</button></div>
+            <h2 class="book-name">示例有声书</h2>
+            <p class="chapter-title" id="chapter-title"></p>
+            <div class="progress"><span id="fill"></span></div>
+            <div class="position"><span id="heard"></span><span>全书　2:40:00</span></div>
+            <p class="resume" id="resume"></p>
+            <button class="btn primary" id="play">开始午睡听书</button>
+          </div>
+          <div class="player-body" id="empty" hidden>
+            <h2 class="empty-title">导入有声书</h2>
+            <p class="helper">选择文件夹或多段音频，按文件名顺序连续播放。</p>
+            <button class="btn primary demo-import">选择文件夹</button>
+            <button class="btn secondary demo-import">选择音频文件</button>
+          </div>
+        </section>
+        <section class="card settings" aria-label="午睡设置">
+          <h2>午睡设置</h2>
+          <div id="fields"></div>
+          <p id="repeat" hidden>回退时间不少于播放时长，下次可能会重听同一段。</p>
+        </section>
+      </div>
+    </div>
+    <div class="app history-body" id="history" hidden>
+      <header class="app-header history-top"><button class="small-btn" id="back">返回</button><button class="small-btn" id="export">导出记录</button></header>
+      <h1 class="history-title">收听记录</h1>
+      <div class="history" id="records"></div>
+    </div>
+  </section>
+</main>
+<dialog id="popup">
+  <form id="popup-form">
+    <h2 id="popup-title"></h2><p id="popup-info"></p>
+    <input id="minutes" aria-label="分钟数" type="number" step="1" hidden>
+    <div class="dialog-actions"><button class="small-btn" id="dismiss" type="button">取消</button><button class="btn primary" id="confirm">保存</button></div>
+  </form>
+</dialog>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const url = new URLSearchParams(location.search);
+const screen = byId('screen');
+const settings = {
+  listen: {title:'播放时长', value:20, options:[10,15,20,30], min:1, max:120},
+  rewind: {title:'下次回退', value:10, options:[0,5,10,15], min:0, max:60}
+};
+const total = 9600;
+const bookChapters = ['片段一','片段二','片段三','片段四','片段五','片段六','片段七','片段八','片段九','片段十','片段十一','片段十二'];
+const initialPosition = 3378;
+let timeHeard = initialPosition, anchor = 0, goal = 0, startClock = 0;
+let hasBook = true, playing = false, historyOpen = false, submitAction = null;
+const sampleSession = {date:'2026年11月28日　星期六', start:'12:36:08', end:'12:56:08', from:2178, to:3378};
+let session = sampleSession;
+const format = seconds => {
+  seconds = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(seconds / 60);
+  return (m >= 60 ? Math.floor(m/60) + ':' + String(m%60).padStart(2,'0') : String(m)) + ':' + String(seconds%60).padStart(2,'0');
+};
+function chapter(position) { return Math.min(bookChapters.length - 1, Math.floor(position / (total / bookChapters.length))); }
+function paintLogo() {
+  const c = byId('mark').getContext('2d');
+  c.clearRect(0,0,108,108);
+  c.fillStyle='#e4ecdf'; c.fill(new Path2D('M27 2 H81 Q106 2 106 27 V81 Q106 106 81 106 H27 Q2 106 2 81 V27 Q2 2 27 2 Z'));
+  c.fillStyle='#e9aa65'; c.beginPath(); c.arc(54,45,14,0,2*Math.PI); c.fill();
+  c.strokeStyle='#356854'; c.lineWidth=4.5; c.lineCap='round'; c.lineJoin='round';
+  const book=new Path2D('M20 48 Q41 47 54 61 Q67 47 88 48 V70 Q68 69 54 82 Q40 69 20 70 Z');
+  c.fillStyle='#f9f8eb'; c.fill(book); c.stroke(book); c.lineWidth=4; c.stroke(new Path2D('M54 62 V80'));
+}
+function createFields() {
+  const wrap = byId('fields');
+  for (const [key,setting] of Object.entries(settings)) {
+    const field = document.createElement('section');
+    field.className='field';
+    field.innerHTML='<div class="metric-row"><div class="field-label"><h3></h3><div class="metric"><span></span><small>分钟</small></div></div><button class="small-btn">自定义</button></div><div class="presets"></div>';
+    field.querySelector('h3').textContent=setting.title;
+    field.id='field-'+key;
+    const custom=field.querySelector('button');
+    custom.setAttribute('aria-label',setting.title+'，自定义');
+    custom.onclick=()=>customize(key);
+    for(const value of setting.options) {
+      const b=document.createElement('button');
+      b.className='chip'; b.textContent=value; b.dataset.value=value;
+      b.setAttribute('aria-label',setting.title+'，'+value+'分钟');
+      b.onclick=()=>{ setting.value=value; render(); };
+      field.querySelector('.presets').append(b);
+    }
+    wrap.append(field);
+  }
+}
+function renderFields() {
+  for(const [key,s] of Object.entries(settings)) {
+    const field=byId('field-'+key);
+    field.querySelector('.metric span').textContent=s.value || '不回退';
+    field.querySelector('.metric small').hidden=s.value===0;
+    field.querySelectorAll('button').forEach(b=>{
+      b.disabled=playing;
+      if(b.classList.contains('chip')) b.setAttribute('aria-pressed', String(+b.dataset.value===s.value));
+    });
+  }
+  byId('repeat').hidden=settings.rewind.value < settings.listen.value;
+}
+function renderBook() {
+  const idx=chapter(timeHeard);
+  byId('chapter-no').textContent=timeHeard>=total ? '全书听完' : '第 '+(idx+1)+' / '+bookChapters.length+' 集';
+  byId('chapter-title').textContent='第'+['一','二','三','四','五','六','七','八','九','十','十一','十二'][idx]+'集 · '+bookChapters[idx];
+  byId('fill').style.width=timeHeard/total*100+'%';
+  byId('heard').textContent=(playing?'当前位置':'上次听到')+'　'+format(timeHeard);
+  const resume=byId('resume');
+  resume.classList.toggle('playing',playing);
+  resume.textContent=playing ? '自动停止　'+format(Math.max(0, goal - timeHeard)) : '下次从 '+format(Math.max(0,timeHeard-settings.rewind.value*60))+' 开始';
+  resume.hidden=!playing && timeHeard>=total;
+  byId('play').dataset.playing=String(playing);
+  byId('play').textContent=playing?'暂停':timeHeard>=total?'从头收听':'开始午睡听书';
+  byId('replace').disabled=playing;
+}
+function drawHistory() {
+  const records=byId('records'); records.replaceChildren();
+  const article=document.createElement('article'); article.className='card';
+  if(!session) {
+    article.innerHTML='<h2>还没有收听记录</h2><p class="subtle">听完或暂停后，记录会显示在这里。</p>';
+  } else {
+    const group=document.createElement('h2'); group.className='day'; group.textContent=session.date; records.append(group);
+    const row=(label,t)=>'<div class="history-point"><span>'+label+'</span><div><strong>第 '+(chapter(t)+1)+' 集 · '+bookChapters[chapter(t)]+'</strong><p class="subtle">本集 '+format(t%(total/bookChapters.length))+' · 全书 '+format(t)+'</p></div></div>';
+    article.innerHTML='<h2>'+session.start+' – '+session.end+'</h2><hr>'+row('起点',session.from)+row('听到',session.to)+'<button class="btn secondary">从这次起点播放</button>';
+    const replay=article.querySelector('button'); replay.disabled=playing || !hasBook;
+    replay.onclick=()=>{historyOpen=false; start(session.from);};
+  }
+  records.append(article);
+  byId('export').hidden=!(hasBook || session);
+}
+function render() {
+  byId('home').hidden=historyOpen; byId('history').hidden=!historyOpen;
+  byId('book').hidden=!hasBook; byId('empty').hidden=hasBook;
+  byId('scene').value=historyOpen?'history':!hasBook?'empty':playing?'playing':'ready';
+  renderBook(); renderFields(); if(historyOpen) drawHistory();
+}
+function start(from) {
+  hasBook=true; playing=true; anchor=from; timeHeard=from; goal=Math.min(total,from+settings.listen.value*60); startClock=Date.now(); render();
+}
+function pause() {
+  if(!playing) return;
+  playing=false;
+  const time=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
+  session={date:new Date(startClock).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'}),start:time(startClock),end:time(Date.now()),from:anchor,to:timeHeard};
+  render();
+}
+function setScene(scene) {
+  if(playing) pause();
+  historyOpen=scene==='history'; hasBook=scene!=='empty'; session=hasBook?sampleSession:null;
+  timeHeard=initialPosition;
+  if(scene==='playing') {start(initialPosition); return;}
+  render();
+}
+function setWidth(width) {
+  screen.dataset.width=width;
+  document.querySelectorAll('.width-controls button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.width===width)));
+}
+function dialog(title,info,ok,run=null,range=null) {
+  const minutes=byId('minutes'); minutes.hidden=!range; minutes.disabled=!range;
+  if(range) {minutes.value=range.value; minutes.min=range.min; minutes.max=range.max; minutes.required=true;}
+  byId('popup-title').textContent=title; byId('popup-info').textContent=info; byId('confirm').textContent=ok; byId('dismiss').hidden=run===null;
+  submitAction=run; byId('popup').showModal(); if(range) minutes.select();
+}
+function customize(key) {
+  const s=settings[key];
+  dialog(key==='rewind'?'自定义回退时间':'自定义播放时长','输入 '+s.min+'–'+s.max+' 分钟。','保存',()=>{s.value=Number(byId('minutes').value);render();},s);
+}
+document.querySelectorAll('.width-controls button').forEach(b=>b.onclick=()=>setWidth(b.dataset.width));
+byId('scene').onchange=event=>setScene(event.target.value);
+byId('play').onclick=()=>playing?pause():start(timeHeard>=total?0:Math.max(0,timeHeard-settings.rewind.value*60));
+byId('history-btn').onclick=()=>{historyOpen=true;render();};
+byId('export').onclick=()=>dialog('导出收听记录和进度','预览使用示例数据。安卓应用会打开系统文件选择器。','知道了');
+byId('back').onclick=()=>{historyOpen=false;render();};
+const useDemo=()=>dialog('导入有声书','界面预览可载入示例有声书的示例进度。','载入示例',()=>setScene('ready'));
+document.querySelectorAll('.demo-import').forEach(b=>b.onclick=useDemo); byId('replace').onclick=useDemo;
+byId('popup-form').onsubmit=e=>{e.preventDefault();if(submitAction)submitAction();byId('popup').close();};
+byId('dismiss').onclick=()=>byId('popup').close();
+if(url.has('capture'))document.body.classList.add('capture');
+paintLogo(); createFields(); setWidth(url.get('width')==='cover'?'cover':'open'); setScene(url.get('scene')||'ready');
+setInterval(()=>{
+  if(!playing) return;
+  timeHeard=Math.min(goal,anchor+Math.floor((Date.now()-startClock)/1000));
+  if(timeHeard>=goal) pause(); else renderBook();
+},500);
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">午睡听书</string>
+    <style name="AppThemeBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8F7F3</item>
+        <item name="android:colorAccent">#496674</item>
+        <item name="android:alertDialogTheme">@style/NoonMistDialog</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="NoonMistOverlay">
+        <item name="android:colorAccent">#496674</item>
+        <item name="android:alertDialogTheme">@style/NoonMistDialog</item>
+        <item name="android:timePickerDialogTheme">@style/NoonMistDialog</item>
+    </style>
+    <style name="NoonBurgundyOverlay">
+        <item name="android:colorAccent">#612F42</item>
+        <item name="android:alertDialogTheme">@style/NoonBurgundyDialog</item>
+        <item name="android:timePickerDialogTheme">@style/NoonBurgundyDialog</item>
+    </style>
+    <style name="NoonMistDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#496674</item>
+        <item name="android:colorBackgroundFloating">#FFFEFB</item>
+        <item name="android:textColorPrimary">#293A42</item>
+        <item name="android:textColorSecondary">#53636A</item>
+    </style>
+    <style name="NoonBurgundyDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#612F42</item>
+        <item name="android:colorBackgroundFloating">#FFFDFA</item>
+        <item name="android:textColorPrimary">#272528</item>
+        <item name="android:textColorSecondary">#635C60</item>
+    </style>
+    <style name="AppThemeNavigation" parent="AppThemeBase" />
+    <style name="AppTheme" parent="AppThemeNavigation" />
+</resources>

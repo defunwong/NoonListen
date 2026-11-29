@@ -1,0 +1,72 @@
+plugins {
+    id 'com.android.application' version '9.5.1'
+}
+
+def releaseSigning = ['NOONLISTEN_KEYSTORE', 'NOONLISTEN_STORE_PASSWORD', 'NOONLISTEN_KEY_ALIAS', 'NOONLISTEN_KEY_PASSWORD']
+    .collectEntries { name -> [(name): providers.environmentVariable(name).orNull] }
+if (releaseSigning.values().any { it } && !releaseSigning.values().every { it }) {
+    throw new GradleException('Set all four NOONLISTEN signing variables, or leave all unset.')
+}
+
+android {
+    namespace = 'com.ponyvoyage.noonlisten'
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = 'com.ponyvoyage.noonlisten'
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 3
+        versionName = '1.2'
+    }
+
+    signingConfigs {
+        if (releaseSigning['NOONLISTEN_KEYSTORE']) {
+            release {
+                storeFile = file(releaseSigning['NOONLISTEN_KEYSTORE'])
+                storePassword = releaseSigning['NOONLISTEN_STORE_PASSWORD']
+                keyAlias = releaseSigning['NOONLISTEN_KEY_ALIAS']
+                keyPassword = releaseSigning['NOONLISTEN_KEY_PASSWORD']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (releaseSigning['NOONLISTEN_KEYSTORE']) {
+                signingConfig = signingConfigs.release
+            }
+        }
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+}
+
+// Resolve the two test platforms through Gradle so tests also work with a warm offline cache.
+// Robolectric 4.18's native loader does not decode spaces in SDK jar URLs.
+// Keep these resolved jars with the Gradle cache, outside the checkout.
+def testSdkDirectory = new File(gradle.gradleUserHomeDir, 'caches/noonlisten-robolectric/4.18.1')
+def prepareTestPlatforms = tasks.register('prepareRobolectricPlatforms', Sync) {
+    ['8.0.0_r4-robolectric-r1', '17-robolectric-16653203'].each { version ->
+        from(configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all:${version}@jar")))
+    }
+    into(testSdkDirectory)
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(prepareTestPlatforms)
+    systemProperty 'robolectric.dependency.dir', testSdkDirectory.absolutePath
+    systemProperty 'robolectric.usePreinstrumentedJars', 'false'
+}
