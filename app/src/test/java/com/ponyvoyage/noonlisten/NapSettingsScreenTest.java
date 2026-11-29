@@ -366,7 +366,7 @@ public class NapSettingsScreenTest {
         throw new AssertionError("Missing button " + title);
     }
 
-    private static <T extends View> List<T> all(View root, Class<T> type) {
+    static <T extends View> List<T> all(View root, Class<T> type) {
         List<T> found = new ArrayList<>();
         if (type.isInstance(root)) found.add(type.cast(root));
         if (root instanceof ViewGroup) {

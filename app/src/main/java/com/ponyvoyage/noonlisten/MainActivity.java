@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
     private LinearLayout historyRows, libraryCard, emptyCard, listeningCard, settingsCard, busyCard;
     private Button pickFolder, pickFiles, importButton, playButton, exportButton, backupButton;
     private Button alarmOnlyButton, alarmAction, retryAlarm, permissionButton, notificationButton;
-    private LinearLayout planPanel, planTimes;
+    private LinearLayout planPanel, planTimes, alarmButtons, permissionButtons;
     private Button adjustWakeTime;
     private TextView planLabel, planValue, planUnit, stopTime, wakeTime, quietTime, planText, alarmText;
     private ProgressBar phaseBar;
@@ -213,7 +213,11 @@ public final class MainActivity extends Activity {
 
     private ScrollView makeMain() {
         ScrollView scroll = makeScroll();
-        LinearLayout column = makeColumn(scroll);
+        // Natural content height decides whether scrolling is necessary, including at large font scales.
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        LinearLayout column = vertical();
+        column.setPadding(dp(16), dp(6), dp(16), dp(8));
+        scroll.addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
         LinearLayout header = horizontal();
         header.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo = new ImageView(this);
@@ -236,7 +240,7 @@ public final class MainActivity extends Activity {
         });
         header.addView(preferences, new LinearLayout.LayoutParams(dp(48), dp(48)));
         add(column, header, 0);
-        add(column, divider(), 10, dp(1));
+        add(column, divider(), 2, dp(1));
 
         recoveryNotice = text("", 14, palette.text, true);
         add(column, recoveryNotice, 16);
@@ -244,9 +248,8 @@ public final class MainActivity extends Activity {
         backupButton.setOnClickListener(v -> chooseExport());
         add(column, backupButton, 8);
 
-        LinearLayout player = vertical();
         libraryCard = card();
-        libraryCard.setPadding(dp(18), dp(14), dp(18), dp(18));
+        libraryCard.setPadding(dp(16), dp(8), dp(16), dp(12));
         emptyCard = vertical();
         emptyCard.setPadding(0, dp(3), 0, 0);
         TextView emptyTitle = text("导入有声书", 25, palette.text, true);
@@ -265,20 +268,18 @@ public final class MainActivity extends Activity {
         listeningCard = vertical();
         LinearLayout bookActions = horizontal();
         bookActions.setGravity(Gravity.CENTER_VERTICAL);
-        TextView bookLabel = text("当前有声书", 13, palette.muted, true);
-        bookActions.addView(bookLabel, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        chapterNumber = text("", 14, palette.muted, true);
+        bookActions.addView(chapterNumber, new LinearLayout.LayoutParams(0, WRAP, 1f));
         importButton = button("更换", Tone.PLAIN);
         importButton.setContentDescription("更换有声书");
         importButton.setOnClickListener(v -> chooseImport());
         bookActions.addView(importButton, new LinearLayout.LayoutParams(WRAP, WRAP));
         add(listeningCard, bookActions, 0);
-        bookTitle = text("", 27, palette.text, true);
+        bookTitle = text("", 23, palette.text, true);
         heading(bookTitle);
         add(listeningCard, bookTitle, 1);
-        chapterNumber = text("", 14, palette.muted, true);
-        add(listeningCard, chapterNumber, 7);
         chapterTitle = text("", 15, palette.text, false);
-        add(listeningCard, chapterTitle, 2);
+        add(listeningCard, chapterTitle, 4);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(false);
@@ -286,7 +287,7 @@ public final class MainActivity extends Activity {
         progress.setProgressTintList(ColorStateList.valueOf(palette.accent));
         progress.setProgressBackgroundTintList(ColorStateList.valueOf(palette.progressTrack));
         progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        add(listeningCard, progress, 15, dp(6));
+        add(listeningCard, progress, 8, dp(5));
         LinearLayout times = horizontal();
         currentPosition = text("", 12, palette.muted, false);
         totalPosition = text("", 12, palette.muted, false);
@@ -295,34 +296,40 @@ public final class MainActivity extends Activity {
         times.addView(totalPosition, new LinearLayout.LayoutParams(0, WRAP, 1f));
         add(listeningCard, times, 5);
         nextPosition = text("", 14, palette.muted, false);
-        add(listeningCard, nextPosition, 13);
-        countdown = text("", 17, palette.accent, true);
-        add(listeningCard, countdown, 13);
+        add(listeningCard, nextPosition, 6);
+        countdown = text("", 16, palette.accent, true);
+        add(listeningCard, countdown, 6);
         playButton = button("开始午睡听书", Tone.PRIMARY);
-        playButton.setMinHeight(dp(52));
         playButton.setTextSize(16);
         playButton.setOnClickListener(v -> togglePlayback());
-        add(listeningCard, playButton, 14);
+        add(listeningCard, playButton, 8);
         add(libraryCard, listeningCard, 0);
-        add(player, libraryCard, 0);
 
-        busyCard = card();
+        busyCard = vertical();
         ProgressBar spinner = new ProgressBar(this);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(palette.accent));
         busyCard.addView(spinner, new LinearLayout.LayoutParams(dp(28), dp(28)));
         busyDetail = text("正在复制并整理音频，请保持应用打开。", 14, palette.muted, false);
         busyDetail.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(busyCard, busyDetail, 8);
-        add(player, busyCard, 8);
+        add(libraryCard, busyCard, 8);
 
         settingsCard = vertical();
+        settingsCard.setBackground(shape(palette.planSurface, 12));
+        settingsCard.setClipToOutline(true);
         planPanel = makePlanCard();
         add(settingsCard, planPanel, 0);
         alarmText = text("", 15, palette.text, true);
         alarmText.setBackground(shape(palette.raised, 8));
-        alarmText.setPadding(dp(12), dp(11), dp(12), dp(11));
+        alarmText.setPadding(dp(10), dp(5), dp(10), dp(5));
         alarmText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        add(settingsCard, alarmText, 7);
+        LinearLayout notices = vertical();
+        notices.setPadding(dp(8), 0, dp(8), 0);
+        add(settingsCard, notices, 0);
+        add(notices, alarmText, 2);
+        alarmButtons = horizontal();
+        alarmButtons.setBaselineAligned(false);
+        add(notices, alarmButtons, 2);
         alarmAction = button("取消本次闹钟", Tone.SECONDARY);
         alarmAction.setOnClickListener(v -> {
             WakeAlarm.Status alarm = WakeAlarm.latest(this);
@@ -330,28 +337,39 @@ public final class MainActivity extends Activity {
             else WakeAlarm.cancel(this, alarm.sessionId);
             render();
         });
-        add(settingsCard, alarmAction, 6);
+        addPlanButton(alarmButtons, alarmAction);
         retryAlarm = button("重试设置本次闹钟", Tone.SECONDARY);
         retryAlarm.setOnClickListener(v -> {
             WakeAlarm.Status alarm = WakeAlarm.latest(this);
             if ("failed".equals(alarm.state)) WakeAlarm.schedule(this, alarm.sessionId, alarm.alarmAtMillis);
             render();
         });
-        add(settingsCard, retryAlarm, 6);
+        addPlanButton(alarmButtons, retryAlarm);
         alarmOnlyButton = button("只设本次闹钟", Tone.PRIMARY);
         alarmOnlyButton.setOnClickListener(v -> scheduleWithoutPlayback());
-        add(settingsCard, alarmOnlyButton, 8);
+        add(notices, alarmOnlyButton, 2);
         adjustWakeTime = button("调整起床时间", Tone.SECONDARY);
         adjustWakeTime.setOnClickListener(v -> editSettings());
-        add(settingsCard, adjustWakeTime, 8);
+        add(notices, adjustWakeTime, 2);
+        permissionButtons = horizontal();
+        permissionButtons.setBaselineAligned(false);
+        add(notices, permissionButtons, 2);
         permissionButton = button("允许准时响铃", Tone.SECONDARY);
         permissionButton.setOnClickListener(v -> WakeAlarm.requestPermission(this));
-        add(settingsCard, permissionButton, 8);
+        addPlanButton(permissionButtons, permissionButton);
         notificationButton = button("允许显示闹钟通知", Tone.SECONDARY);
         notificationButton.setOnClickListener(v -> WakeAlarm.requestNotifications(this));
-        add(settingsCard, notificationButton, 6);
-        add(column, new ResponsivePair(settingsCard, player, 636, 16, 54), 16);
+        addPlanButton(permissionButtons, notificationButton);
+        LinearLayout.LayoutParams remaining = new LinearLayout.LayoutParams(MATCH, WRAP, 1);
+        remaining.topMargin = dp(8);
+        column.addView(new ResponsivePair(settingsCard, libraryCard), remaining);
         return scroll;
+    }
+
+    private void addPlanButton(LinearLayout row, Button button) {
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, WRAP, 1);
+        half.setMargins(dp(2), 0, dp(2), 0);
+        row.addView(button, half);
     }
 
     private Button iconButton(String label, int icon) {
@@ -385,14 +403,13 @@ public final class MainActivity extends Activity {
 
     private LinearLayout makePlanCard() {
         LinearLayout panel = vertical();
-        panel.setBackground(shape(palette.planSurface, 12));
-        panel.setClipToOutline(true);
+        boolean narrow = getResources().getConfiguration().screenWidthDp < 668;
         LinearLayout headline = vertical();
         FrameLayout hero = new FrameLayout(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 // Only the text sizes the banner. Artwork and its scrim always fill that result.
                 measureChild(headline, widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-                int height = Math.max(dp(148), headline.getMeasuredHeight());
+                int height = Math.max(dp(narrow ? 84 : 148), headline.getMeasuredHeight());
                 super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
             }
         };
@@ -405,14 +422,14 @@ public final class MainActivity extends Activity {
         shade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         shade.setBackground(planArtworkShade());
         hero.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
-        headline.setPadding(dp(18), dp(15), dp(18), dp(13));
+        headline.setPadding(dp(16), dp(narrow ? 6 : 15), dp(16), dp(narrow ? 3 : 13));
         planLabel = text("本次午休", 15, palette.planInk, true);
         heading(planLabel);
         add(headline, planLabel, 0);
         boolean largeType = getResources().getConfiguration().fontScale > 1.3f;
         LinearLayout measure = largeType ? vertical() : horizontal();
         measure.setGravity(Gravity.BOTTOM | Gravity.START);
-        planValue = text("", 62, palette.planInk, false);
+        planValue = text("", narrow ? 45 : 62, palette.planInk, false);
         planValue.setIncludeFontPadding(false);
         planValue.setTypeface(Typeface.SERIF);
         planValue.setFontFeatureSettings("lnum, tnum");
@@ -421,7 +438,7 @@ public final class MainActivity extends Activity {
         planUnit.setPadding(largeType ? 0 : dp(7), 0, 0, largeType ? 0 : dp(6));
         measure.addView(planUnit, largeType ? new LinearLayout.LayoutParams(MATCH, WRAP)
                 : new LinearLayout.LayoutParams(0, WRAP, 1));
-        add(headline, measure, 8);
+        add(headline, measure, narrow ? 2 : 8);
         hero.addView(headline, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER_VERTICAL));
         add(panel, hero, 0);
         planText = text("", 15, palette.planInk, true);
@@ -429,7 +446,7 @@ public final class MainActivity extends Activity {
         add(panel, planText, 0);
 
         planTimes = vertical();
-        planTimes.setPadding(dp(18), dp(11), dp(18), dp(15));
+        planTimes.setPadding(dp(16), dp(narrow ? 4 : 11), dp(16), dp(narrow ? 7 : 15));
         phaseBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         phaseBar.setMax(1000);
         phaseBar.setProgressTintList(ColorStateList.valueOf(palette.listenLine));
@@ -446,40 +463,42 @@ public final class MainActivity extends Activity {
         add(wake, wakeTime, 2);
         stops.addView(stop, new LinearLayout.LayoutParams(0, WRAP, 1));
         stops.addView(wake, new LinearLayout.LayoutParams(0, WRAP, 1));
-        add(planTimes, stops, 8);
+        add(planTimes, stops, narrow ? 3 : 8);
         quietTime = text("", 13, palette.planDetail, false);
-        add(planTimes, quietTime, 6);
+        add(planTimes, quietTime, narrow ? 2 : 6);
         add(panel, planTimes, 0);
         return panel;
     }
 
-    /** Stacks two sections when the available window width cannot accommodate both. */
+    /** Measure the natural height of both cards first. In a filled viewport they share its spare height. */
     private final class ResponsivePair extends LinearLayout {
-        private final int breakpoint, gap, leadingWeight;
+        private final int gap = dp(12);
 
-        ResponsivePair(View first, View second, int minWidthDp, int gapDp, int leadingWeight) {
+        ResponsivePair(View plan, View player) {
             super(MainActivity.this);
-            this.breakpoint = dp(minWidthDp);
-            this.gap = dp(gapDp);
-            this.leadingWeight = leadingWeight;
             setOrientation(VERTICAL);
             setBaselineAligned(false);
-            addView(first, new LayoutParams(MATCH, WRAP));
+            addView(plan, new LayoutParams(MATCH, WRAP));
             LayoutParams below = new LayoutParams(MATCH, WRAP);
             below.topMargin = gap;
-            addView(second, below);
+            addView(player, below);
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            boolean wide = MeasureSpec.getSize(widthSpec) >= breakpoint;
+            boolean wide = MeasureSpec.getSize(widthSpec) >= dp(636);
             int direction = wide ? HORIZONTAL : VERTICAL;
             if (getOrientation() != direction) {
                 setOrientation(direction);
-                getChildAt(0).setLayoutParams(new LayoutParams(wide ? 0 : MATCH, WRAP, wide ? leadingWeight : 0));
-                LayoutParams trailing = new LayoutParams(wide ? 0 : MATCH, WRAP, wide ? 100 - leadingWeight : 0);
-                trailing.setMarginStart(wide ? gap : 0);
-                trailing.topMargin = wide ? 0 : gap;
-                getChildAt(1).setLayoutParams(trailing);
+                for (int i = 0; i < getChildCount(); i++) {
+                    View child = getChildAt(i);
+                    LayoutParams params = (LayoutParams) child.getLayoutParams();
+                    params.width = wide ? 0 : MATCH;
+                    params.height = wide ? MATCH : WRAP;
+                    params.weight = wide ? 1 : 0;
+                    params.setMarginStart(wide && i == 1 ? gap : 0);
+                    params.topMargin = !wide && i == 1 ? gap : 0;
+                    child.setLayoutParams(params);
+                }
             }
             super.onMeasure(widthSpec, heightSpec);
         }
@@ -561,8 +580,8 @@ public final class MainActivity extends Activity {
         visibility(backupButton, recovery);
         setText(recoveryNotice, recovery ? loadError : "");
         backupButton.setEnabled(!Jobs.exporting);
-        visibility(libraryCard, !recovery && (hasBook || !Jobs.importing));
-        visibility(emptyCard, !hasBook);
+        visibility(libraryCard, !recovery || Jobs.importing);
+        visibility(emptyCard, !hasBook && !Jobs.importing);
         visibility(listeningCard, hasBook);
         visibility(busyCard, Jobs.importing);
         if (hasBook) {
@@ -570,8 +589,8 @@ public final class MainActivity extends Activity {
             boolean completed = !starting && !playing && library.resumeMs >= book.durationMs;
             int index = book.locate(playing || starting || completed ? position : library.resumeMs).index;
             Chapter chapter = book.chapters.get(index);
-            setText(chapterNumber, completed ? "全书听完"
-                    : String.format(Locale.CHINA, "第 %d / %d 集", index + 1, book.chapters.size()));
+            setText(chapterNumber, completed ? "当前有声书 · 全书听完"
+                    : String.format(Locale.CHINA, "当前有声书 · 第 %d / %d 集", index + 1, book.chapters.size()));
             setText(bookTitle, book.title);
             setText(chapterTitle, chapter.title);
             visibility(chapterTitle, !book.title.equals(chapter.title));
@@ -669,7 +688,8 @@ public final class MainActivity extends Activity {
                 && alarm.alarmAtMillis > System.currentTimeMillis());
         visibility(permissionButton, !permission);
         visibility(notificationButton, !WakeAlarm.canNotify(this));
-
+        visibility(alarmButtons, alarmAction.getVisibility() == View.VISIBLE || retryAlarm.getVisibility() == View.VISIBLE);
+        visibility(permissionButtons, permissionButton.getVisibility() == View.VISIBLE || notificationButton.getVisibility() == View.VISIBLE);
     }
 
     private String clock(long instant) {
@@ -1467,10 +1487,6 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         return scroll;
-    }
-
-    private LinearLayout makeColumn(ScrollView scroll) {
-        return makeColumn(scroll, 1000);
     }
 
     private LinearLayout makeColumn(ScrollView scroll, int maxWidthDp) {
