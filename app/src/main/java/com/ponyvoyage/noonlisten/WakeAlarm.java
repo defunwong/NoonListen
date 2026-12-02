@@ -24,6 +24,7 @@ import java.util.Set;
 /** A session owns its alarm until it is cancelled. Sessions with the same target share one OS alarm. */
 final class WakeAlarm {
     private WakeAlarm() {}
+    private static final String PLAYBACK_OWNER = "currentPlaybackAlarm";
     private static boolean checkedAfterProcessStart;
     private static final Set<String> livePlans = new HashSet<>();
 
@@ -60,8 +61,8 @@ final class WakeAlarm {
 
     static boolean canNotify(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        NotificationChannel channel = nm.getNotificationChannel(WakeAlarmService.CHANNEL);
-        return nm.areNotificationsEnabled() && (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
+        NotificationChannel channel = WakeAlarmService.notificationChannel(nm);
+        return nm.areNotificationsEnabled() && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     static void requestNotifications(Activity a) {
@@ -75,12 +76,23 @@ final class WakeAlarm {
             Intent settings = new Intent(channelBlocked ? Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                     : Settings.ACTION_APP_NOTIFICATION_SETTINGS);
             settings.putExtra(Settings.EXTRA_APP_PACKAGE, a.getPackageName());
-            if (channelBlocked) settings.putExtra(Settings.EXTRA_CHANNEL_ID, WakeAlarmService.CHANNEL);
+            if (channelBlocked) {
+                NotificationChannel channel = WakeAlarmService.notificationChannel(a.getSystemService(NotificationManager.class));
+                settings.putExtra(Settings.EXTRA_CHANNEL_ID, channel.getId());
+            }
             a.startActivity(settings);
         }
     }
 
     static synchronized Status plan(Context c, String id, long at) {
+        return createPlan(c, id, at, false);
+    }
+
+    static synchronized Status planForPlayback(Context c, String id, long at) {
+        return createPlan(c, id, at, true);
+    }
+
+    private static Status createPlan(Context c, String id, long at, boolean forPlayback) {
         SharedPreferences p = prefs(c);
         if (!p.contains("at:" + id)) {
             // Old callbacks cannot resurrect an unregistered session. Keep recent records across process death.
@@ -92,10 +104,46 @@ final class WakeAlarm {
                     e.remove(entry.getKey()).remove("state:" + old).remove("error:" + old);
                 }
             }
+            if (forPlayback) e.putString(PLAYBACK_OWNER, id);
+            else if (!p.contains(PLAYBACK_OWNER)) {
+                // A pre-upgrade alarm belongs to the old sleep-only workflow. Independently
+                // created alarms must not replace the ownership of a listening session.
+                e.putString(PLAYBACK_OWNER, p.getString("latest", ""));
+            }
             e.putString("latest", id).putLong("at:" + id, at).putString("state:" + id, "planned").commit();
             livePlans.add(id);
         }
         return read(c, id);
+    }
+
+    static synchronized void playbackWithoutAlarmStarted(Context c) {
+        // A new session without a wake-up time leaves previously scheduled alarms intact.
+        SharedPreferences p = prefs(c);
+        if (!p.getString(PLAYBACK_OWNER, p.getString("latest", "")).isEmpty()) {
+            p.edit().putString(PLAYBACK_OWNER, "").commit();
+        }
+    }
+
+    static synchronized Status cancelWaitingListeningAlarm(Context c, String historyId) {
+        SharedPreferences p = prefs(c);
+        String owner = p.getString(PLAYBACK_OWNER, p.getString("latest", ""));
+        return historyId.equals(owner) ? cancelPlaybackAlarm(c, historyId) : null;
+    }
+
+    static synchronized Status cancelPlaybackAlarm(Context c, String sessionId) {
+        SharedPreferences p = prefs(c);
+        String owner = sessionId != null ? sessionId : p.getString(PLAYBACK_OWNER, p.getString("latest", ""));
+        Status current = read(c, owner);
+        switch (current.state) {
+            case "planned":
+            case "scheduled":
+            case "ringing":
+                return cancel(c, owner);
+            case "failed":
+                return current.alarmAtMillis > System.currentTimeMillis() ? cancel(c, owner) : null;
+            default:
+                return null;
+        }
     }
 
     static synchronized Status latest(Context c) {
@@ -116,9 +164,9 @@ final class WakeAlarm {
         if ("scheduled".equals(s.state) && !hasPermission(c)) {
             fail(c, id, "精确闹钟权限已关闭，系统已撤销本次闹钟");
         } else if ("scheduled".equals(s.state) && System.currentTimeMillis() - s.alarmAtMillis > 60_000L) {
-            fail(c, id, "已过响铃时间，未收到系统响铃回执");
+            fail(c, id, "已过提醒时间，未收到系统振动提醒回执");
         } else if ("ringing".equals(s.state) && !WakeAlarmService.isRinging(s.alarmAtMillis)) {
-            fail(c, id, "响铃已中断");
+            fail(c, id, "振动提醒已中断");
         }
         return read(c, id);
     }
@@ -131,8 +179,8 @@ final class WakeAlarm {
             case "planned": message = hasPermission(c) ? "计划中，正在安排本次闹钟"
                     : "计划中，等待闹钟和提醒权限"; break;
             case "scheduled": message = "系统已设置闹钟"; break;
-            case "ringing": message = "正在响铃"; break;
-            case "fired": message = "闹钟已响"; break;
+            case "ringing": message = "振动提醒中"; break;
+            case "fired": message = "本次振动提醒已结束"; break;
             case "cancelled": message = "本次闹钟已取消"; break;
             case "failed": message = p.getString("error:" + id, "设置闹钟失败"); break;
             default: message = "暂无本次闹钟";
@@ -163,7 +211,7 @@ final class WakeAlarm {
         // With a 100% listening share the stop and alarm can coincide. Allow the stop callback to
         // submit that exact (just elapsed) instant: AlarmManager dispatches past triggers immediately.
         if (System.currentTimeMillis() - at > 60_000L) {
-            fail(c, id, "已过本次响铃时间，请选择新的时间");
+            fail(c, id, "已过本次振动提醒时间，请选择新的时间");
         } else if (!hasPermission(c)) {
             fail(c, id, "未获闹钟和提醒权限，本次闹钟设置失败");
         } else {

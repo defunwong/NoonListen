@@ -20,6 +20,45 @@ public final class NapRulesCheck {
     }
 
     public static void main(String[] args) {
+        NapSettings defaults = NapSettings.DEFAULT;
+        NapPlan bedtime = NapPlan.bedtimeDuration(defaults, at(23, 55, 0), 20);
+        check(bedtime.stopAtMs == at(0, 15, 0) + 24 * 60 * MIN && !bedtime.hasWakeAlarm()
+                && bedtime.playMinutes == 20, "bedtime runs for all 20 minutes through midnight");
+        ZoneId newYork = ZoneId.of("America/New_York");
+        long repeatedHour = LocalDate.of(2026, 11, 1).atTime(1, 10).atZone(newYork)
+                .withLaterOffsetAtOverlap().toInstant().toEpochMilli();
+        NapSettings earlyWake = new NapSettings(90, 0, 80, 25, 40, 10, 3, true, 0);
+        check(new NapPlan(earlyWake, repeatedHour, newYork).alarmAtMs == repeatedHour + 20 * MIN,
+                "use the upcoming wake time during the repeated local hour");
+        check(defaults.regularWindowEnabled && defaults.regularStartMinutes == 11 * 60 + 30,
+                "fresh install recommends sleep starting at 11:30");
+        check(!defaults.inRegularWindow(at(11,29,59), ZONE), "before opening boundary");
+        check(defaults.inRegularWindow(at(11,30,0), ZONE), "opening minute inclusive");
+        check(defaults.inRegularWindow(at(12,59,59), ZONE), "last second before wake time");
+        check(!defaults.inRegularWindow(at(13,0,0), ZONE), "wake time exclusive, delay not included");
+        NapSettings off = new NapSettings(780,3,80,25,40,10,3,false,720);
+        check(!off.inRegularWindow(at(12,35,0), ZONE), "disabled schedule at noon");
+        NapSettings customStart = new NapSettings(780,3,80,25,40,10,3,true,720);
+        check(!customStart.inRegularWindow(at(11,59,59), ZONE)
+                && customStart.inRegularWindow(at(12,0,0), ZONE), "custom opening time");
+        long morning = at(8,0,0), alarm = at(8,30,0);
+        NapPlan temporary = NapPlan.temporary(defaults, morning, alarm);
+        check(!temporary.isNormal() && temporary.playMinutes == 24
+                && temporary.stopAtMs == at(8,24,0) && temporary.alarmAtMs == alarm,
+                "08:00 temporary sleep has 24 minutes audio and six minutes quiet");
+        long overnight = NapPlan.nextOccurrence(at(23,45,0), 7 * 60, ZONE);
+        check(overnight == LocalDate.of(2026,11,30).atTime(7,0).atZone(ZONE).toInstant().toEpochMilli(),
+                "tomorrow morning in the listener's time zone");
+        check(NapPlan.temporary(defaults, at(23,45,0), overnight).alarmAtMs == overnight,
+                "next-day target has no regular delay");
+        NapSettings nightWindow = new NapSettings(420,3,80,25,40,10,3,true,22*60);
+        check(nightWindow.inRegularWindow(at(22,0,0), ZONE) && nightWindow.inRegularWindow(at(6,59,59), ZONE)
+                && !nightWindow.inRegularWindow(at(7,0,0), ZONE), "configurable regular window spans midnight");
+        check(new NapPlan(nightWindow, at(23,45,0), ZONE).alarmAtMs == overnight + 3*MIN,
+                "overnight regular sleep uses next morning's wake time plus regular delay");
+        NapPlan uninterrupted = NapPlan.normal(defaults, morning);
+        check(uninterrupted.isNormal() && uninterrupted.nextPosition(30*MIN, 57*MIN, false) == 57*MIN,
+                "normal listening retains its actual position beyond 25 minutes");
         int[][] cases = {{20,25,12,45}, {30,25,12,55}, {35,22,12,57}, {40,18,12,58}, {50,10,13,0}};
         for (int[] row : cases) {
             NapPlan plan = new NapPlan(NapSettings.DEFAULT, at(12, row[0], 0), ZONE);

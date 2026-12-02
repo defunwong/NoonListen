@@ -18,7 +18,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -33,11 +32,19 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Switch;
 import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashSet;
@@ -60,7 +67,19 @@ public final class MainActivity extends Activity {
     private static final String MAIN_SCROLL_Y = "mainScrollY";
     private static final String HISTORY_SCROLL_Y = "historyScrollY";
     private static final String SETTINGS_DRAFT = "settingsDraft";
+    private static final String TEMPORARY_DRAFT = "temporaryDraft";
+    private static final String BEDTIME_DRAFT = "bedtimeDraft";
+    private enum Mode { NORMAL, NAP, BEDTIME }
     private SettingsForm settingsForm;
+    private Mode manualMode;
+    private int bedtimeMinutes; // Zero means "听完当前集".
+    private BedtimePicker bedtimePicker;
+    private Button normalMode, sleepMode, bedtimeMode, nextChapterButton;
+    private String nextChapterBookId;
+    private long nextChapterStart = -1;
+    private AlertDialog temporaryDialog;
+    private long selectedTemporaryAt;
+    private WakeTimeEditor temporaryEditor;
 
     private final Runnable refresh = this::render;
     private LibraryStore store;
@@ -73,7 +92,7 @@ public final class MainActivity extends Activity {
     private Button adjustWakeTime;
     private TextView planLabel, planValue, planUnit, stopTime, wakeTime, quietTime, planText, alarmText;
     private ProgressBar phaseBar;
-    private final SimpleDateFormat planClock = new SimpleDateFormat("HH:mm", Locale.CHINA);
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA);
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -103,9 +122,21 @@ public final class MainActivity extends Activity {
         setContentView(screen);
         configureInsets();
         showingHistory = state != null && state.getBoolean(SHOWING_HISTORY);
+        if (state != null) {
+            String mode = state.getString("manualMode");
+            if (mode != null) manualMode = Mode.valueOf(mode);
+            else if (state.containsKey("manualSleep")) manualMode = state.getBoolean("manualSleep") ? Mode.NAP : Mode.NORMAL;
+            bedtimeMinutes = state.getInt("bedtimeMinutes");
+            selectedTemporaryAt = state.getLong("selectedTemporaryAt");
+        }
         buildScreens(state == null ? 0 : state.getInt(MAIN_SCROLL_Y),
                 state == null ? 0 : state.getInt(HISTORY_SCROLL_Y));
         if (state != null && state.containsKey(SETTINGS_DRAFT)) openSettings(state.getBundle(SETTINGS_DRAFT));
+        if (state != null && state.containsKey(TEMPORARY_DRAFT)) {
+            Bundle draft = state.getBundle(TEMPORARY_DRAFT);
+            openTemporaryPicker(draft.getLong("alarmAt"), draft);
+        }
+        if (state != null && state.containsKey(BEDTIME_DRAFT)) openBedtimePicker(state.getBundle(BEDTIME_DRAFT));
     }
 
     String appearance() {
@@ -158,6 +189,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (bedtimePicker != null) bedtimePicker.dialog.dismiss();
+        if (temporaryDialog != null) temporaryDialog.dismiss();
         if (settingsForm != null) settingsForm.dismiss();
         updatePredictiveBack(false);
         super.onDestroy();
@@ -166,6 +199,15 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean(SHOWING_HISTORY, showingHistory);
+        if (manualMode != null) state.putString("manualMode", manualMode.name());
+        state.putInt("bedtimeMinutes", bedtimeMinutes);
+        if (bedtimePicker != null && bedtimePicker.dialog.isShowing()) {
+            state.putBundle(BEDTIME_DRAFT, bedtimePicker.saveDraft());
+        }
+        state.putLong("selectedTemporaryAt", selectedTemporaryAt);
+        if (temporaryDialog != null && temporaryDialog.isShowing()) {
+            state.putBundle(TEMPORARY_DRAFT, temporaryEditor.saveDraft());
+        }
         state.putInt(MAIN_SCROLL_Y, mainScroll.getScrollY());
         state.putInt(HISTORY_SCROLL_Y, historyScroll.getScrollY());
         if (settingsForm != null && settingsForm.dialog.isShowing()) {
@@ -241,6 +283,23 @@ public final class MainActivity extends Activity {
         header.addView(preferences, new LinearLayout.LayoutParams(dp(48), dp(48)));
         add(column, header, 0);
         add(column, divider(), 2, dp(1));
+        LinearLayout modes = horizontal();
+        modes.setBaselineAligned(false);
+        normalMode = button("普通听书", Tone.SECONDARY);
+        sleepMode = button("助眠听书", Tone.SECONDARY);
+        bedtimeMode = button("睡前听书", Tone.SECONDARY);
+        normalMode.setOnClickListener(v -> chooseMode(Mode.NORMAL));
+        sleepMode.setOnClickListener(v -> chooseMode(Mode.NAP));
+        bedtimeMode.setOnClickListener(v -> openBedtimePicker(null));
+        int available = dp(getResources().getConfiguration().screenWidthDp - 32);
+        boolean stackModes = available < 3 * (normalMode.getPaint().measureText("普通听书") + dp(16));
+        if (stackModes) modes.setOrientation(LinearLayout.VERTICAL);
+        for (Button mode : new Button[]{normalMode, sleepMode, bedtimeMode}) {
+            mode.setPadding(dp(6), dp(7), dp(6), dp(7));
+            if (stackModes) add(modes, mode, modes.getChildCount() == 0 ? 0 : 3);
+            else addPlanButton(modes, mode);
+        }
+        add(column, modes, 4);
 
         recoveryNotice = text("", 14, palette.text, true);
         add(column, recoveryNotice, 16);
@@ -303,6 +362,9 @@ public final class MainActivity extends Activity {
         playButton.setTextSize(16);
         playButton.setOnClickListener(v -> togglePlayback());
         add(listeningCard, playButton, 8);
+        nextChapterButton = button("从下一集开始", Tone.SECONDARY);
+        nextChapterButton.setOnClickListener(v -> beginListening(null, true));
+        add(listeningCard, nextChapterButton, 4);
         add(libraryCard, listeningCard, 0);
 
         busyCard = vertical();
@@ -349,12 +411,15 @@ public final class MainActivity extends Activity {
         alarmOnlyButton.setOnClickListener(v -> scheduleWithoutPlayback());
         add(notices, alarmOnlyButton, 2);
         adjustWakeTime = button("调整起床时间", Tone.SECONDARY);
-        adjustWakeTime.setOnClickListener(v -> editSettings());
+        adjustWakeTime.setOnClickListener(v -> {
+            if (manualMode == Mode.NAP && selectedTemporaryAt > 0) openTemporaryPicker(selectedTemporaryAt);
+            else editSettings();
+        });
         add(notices, adjustWakeTime, 2);
         permissionButtons = horizontal();
         permissionButtons.setBaselineAligned(false);
         add(notices, permissionButtons, 2);
-        permissionButton = button("允许准时响铃", Tone.SECONDARY);
+        permissionButton = button("允许准时提醒", Tone.SECONDARY);
         permissionButton.setOnClickListener(v -> WakeAlarm.requestPermission(this));
         addPlanButton(permissionButtons, permissionButton);
         notificationButton = button("允许显示闹钟通知", Tone.SECONDARY);
@@ -423,7 +488,7 @@ public final class MainActivity extends Activity {
         shade.setBackground(planArtworkShade());
         hero.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
         headline.setPadding(dp(16), dp(narrow ? 6 : 15), dp(16), dp(narrow ? 3 : 13));
-        planLabel = text("本次午休", 15, palette.planInk, true);
+        planLabel = text("本次助眠", 15, palette.planInk, true);
         heading(planLabel);
         add(headline, planLabel, 0);
         boolean largeType = getResources().getConfiguration().fontScale > 1.3f;
@@ -459,7 +524,7 @@ public final class MainActivity extends Activity {
         LinearLayout stop = vertical(), wake = vertical();
         add(stop, text("停书", 12, palette.planDetail, false), 0);
         add(stop, stopTime, 2);
-        add(wake, text("计划响铃", 12, palette.planDetail, false), 0);
+        add(wake, text("到点振动", 12, palette.planDetail, false), 0);
         add(wake, wakeTime, 2);
         stops.addView(stop, new LinearLayout.LayoutParams(0, WRAP, 1));
         stops.addView(wake, new LinearLayout.LayoutParams(0, WRAP, 1));
@@ -571,6 +636,17 @@ public final class MainActivity extends Activity {
         boolean starting = snap.starting;
         boolean playing = snap.playing;
         boolean idle = !starting && !playing && !Jobs.importing && !Jobs.exporting;
+        long now = System.currentTimeMillis();
+        Mode mode = selectedMode(snap, now);
+        NapPlan plan = playing || starting ? snap.plan : previewPlan(library.settings, now, mode);
+        boolean playable = plan == null || !plan.hasWakeAlarm() || plan.playMinutes > 0
+                || (selectedTemporaryAt > 0 && selectedTemporaryAt <= now);
+        Mode highlighted = mode;
+        if (bedtimePicker != null && bedtimePicker.dialog != null && bedtimePicker.dialog.isShowing()) highlighted = Mode.BEDTIME;
+        if (temporaryDialog != null && temporaryDialog.isShowing()) highlighted = Mode.NAP;
+        updateModeButton(normalMode, highlighted == Mode.NORMAL);
+        updateModeButton(sleepMode, highlighted == Mode.NAP);
+        updateModeButton(bedtimeMode, highlighted == Mode.BEDTIME);
         String loadError = store.loadError();
         boolean recovery = loadError != null;
         pickFolder.setEnabled(idle && !recovery);
@@ -584,6 +660,10 @@ public final class MainActivity extends Activity {
         visibility(emptyCard, !hasBook && !Jobs.importing);
         visibility(listeningCard, hasBook);
         visibility(busyCard, Jobs.importing);
+        nextChapterStart = idle && !recovery ? library.nextChapterStartMs() : -1;
+        nextChapterBookId = nextChapterStart >= 0 ? book.id : null;
+        visibility(nextChapterButton, nextChapterStart >= 0);
+        nextChapterButton.setEnabled(playable);
         if (hasBook) {
             long position = Math.max(0, Math.min(snap.positionMs, book.durationMs));
             boolean completed = !starting && !playing && library.resumeMs >= book.durationMs;
@@ -598,27 +678,35 @@ public final class MainActivity extends Activity {
                     ? (int) Math.round(10_000d * position / book.durationMs) : 0);
             setText(currentPosition, (playing ? "当前位置  " : "上次播到  ") + timestamp(position));
             setText(totalPosition, "全书  " + timestamp(book.durationMs));
-            visibility(countdown, playing || starting);
+            visibility(countdown, snap.interrupted || starting || (playing && mode != Mode.NORMAL));
             if (snap.interrupted) {
                 String waiting = snap.waitingForHeadphones ? "等待耳机重连" : "等待系统恢复音频";
-                setText(countdown, waiting + " · 原定 " + clock(snap.plan.stopAtMs) + " 停书");
+                setText(countdown, waiting + (snap.plan.hasDeadline() ? " · 原定 " + clock(snap.plan.stopAtMs) + " 停书"
+                        : snap.plan.endsAtChapter() ? " · 听完当前集停书" : ""));
+            } else if (playing && snap.plan.endsAtChapter()) {
+                long remainder = book.positionOf(index, chapter.durationMs) - position;
+                setText(countdown, "本集还剩 " + countdownText(Math.max(0, remainder)));
             } else {
                 setText(countdown, starting ? "准备播放…" : countdownText(snap.remainingMs) + " 后停书");
             }
             String actionLabel = playing || starting ? "结束本次收听" : completed ? "已听至书末"
                     : library.resumeMs == 0 ? "从头开始收听" : "从书内 " + timestamp(library.resumeMs) + " 续听";
             setActionLabel(playButton, actionLabel, playing || starting ? R.drawable.ic_stop : R.drawable.ic_play);
-            if (Build.VERSION.SDK_INT >= 30 && !playing && !starting && !completed) {
-                playButton.setContentDescription("开始午睡听书");
-                playButton.setStateDescription(actionLabel);
+            if (!playing && !starting && !completed && (Build.VERSION.SDK_INT >= 30 || mode == Mode.BEDTIME)) {
+                playButton.setContentDescription(mode == Mode.BEDTIME ? "开始睡前听书"
+                        : mode == Mode.NAP ? "开始午睡听书" : "开始普通听书");
+                if (Build.VERSION.SDK_INT >= 30) playButton.setStateDescription(actionLabel);
+            } else if (Build.VERSION.SDK_INT < 30) {
+                playButton.setContentDescription(actionLabel);
             } else if (Build.VERSION.SDK_INT >= 30) {
                 playButton.setStateDescription(null);
             }
             playButton.setEnabled(!Jobs.importing && !Jobs.exporting && (playing || starting
-                    || (!completed && snap.plan.playMinutes > 0)));
+                    || (!completed && playable)));
         }
-        renderPlan(snap, idle, recovery);
-        if (showingHistory) updateHistory(library, idle && snap.plan.playMinutes > 0, recovery);
+        NapPlan displayedPlan = idle && highlighted != mode ? previewPlan(library.settings, now, highlighted) : plan;
+        renderPlan(snap, displayedPlan, idle, recovery, now);
+        if (showingHistory) updateHistory(library, idle && playable, recovery);
 
         String issue = Jobs.issue != null ? Jobs.issue : snap.error;
         if (!Objects.equals(lastError, issue)) {
@@ -627,73 +715,173 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void renderPlan(PlaybackService.Snapshot snap, boolean idle, boolean recovery) {
-        NapPlan plan = snap.plan;
+    private Mode selectedMode(PlaybackService.Snapshot snapshot, long now) {
+        if (snapshot.playing || snapshot.starting) {
+            return snapshot.plan.isBedtime() ? Mode.BEDTIME : snapshot.plan.isNormal() ? Mode.NORMAL : Mode.NAP;
+        }
+        if (manualMode != null) return manualMode;
+        return snapshot.library.settings.inRegularWindow(now, ZoneId.systemDefault()) ? Mode.NAP : Mode.NORMAL;
+    }
+
+    /** A temporary sleep session has no time line until the listener confirms a wake-up time. */
+    private NapPlan previewPlan(NapSettings settings, long now, Mode mode) {
+        if (mode == Mode.NORMAL) return NapPlan.normal(settings, now);
+        if (mode == Mode.BEDTIME) return bedtimePlan(settings, now, bedtimeMinutes);
+        if (selectedTemporaryAt > 0) return NapPlan.temporary(settings, now, selectedTemporaryAt);
+        ZoneId zone = ZoneId.systemDefault();
+        return settings.inRegularWindow(now, zone) ? new NapPlan(settings, now, zone) : null;
+    }
+
+    private NapPlan bedtimePlan(NapSettings settings, long now, int minutes) {
+        return minutes == 0 ? NapPlan.bedtimeChapter(settings, now) : NapPlan.bedtimeDuration(settings, now, minutes);
+    }
+
+    private void updateModeButton(Button button, boolean selected) {
+        if (Objects.equals(button.getTag(), selected)) return;
+        button.setTag(selected);
+        button.setSelected(selected);
+        applyTone(button, selected ? Tone.PRIMARY : Tone.SECONDARY);
+    }
+
+    private void chooseMode(Mode mode) {
+        PlaybackService.Snapshot snap = PlaybackService.snapshot(this);
+        boolean active = snap.playing || snap.starting;
+        if (active && mode == Mode.NAP && !snap.plan.hasWakeAlarm()) {
+            showMessage("先结束当前收听，即可开始助眠听书。");
+            return;
+        }
+        if (!active && mode == Mode.NAP && (selectedTemporaryAt > 0
+                || !snap.library.settings.inRegularWindow(System.currentTimeMillis(), ZoneId.systemDefault()))) {
+            openTemporaryPicker(selectedTemporaryAt);
+            return;
+        }
+        selectedTemporaryAt = 0;
+        manualMode = active ? null : mode;
+        bedtimeMinutes = 0;
+        if (mode == Mode.NORMAL) {
+            WakeAlarm.Status cancelled = PlaybackService.switchToNormal(this);
+            if (cancelled != null) showMessage(cancellationText(cancelled));
+        }
+        render();
+    }
+
+    private String cancellationText(WakeAlarm.Status alarm) {
+        long now = System.currentTimeMillis();
+        String time = datedClock(alarm.alarmAtMillis, now, false);
+        if (alarm.alarmAtMillis >= now && WakeAlarm.due(this, alarm.alarmAtMillis)) {
+            return "已取消本次 " + time + " 的闹钟。另一场收听仍将在 " + time + " 振动提醒。";
+        }
+        return "已取消 " + time + " 的闹钟";
+    }
+
+    private void renderPlan(PlaybackService.Snapshot snap, NapPlan plan, boolean idle, boolean recovery, long now) {
         WakeAlarm.Status alarm = WakeAlarm.latest(this);
         boolean active = snap.playing || snap.starting;
-        long now = System.currentTimeMillis();
-        boolean past = plan.alarmAtMs <= now;
-        String alarmTime = clock(plan.alarmAtMs);
-        boolean listeningPlan = active || (!past && plan.playMinutes > 0);
+        boolean normal = plan != null && plan.isNormal();
+        boolean bedtime = plan != null && plan.isBedtime();
+        boolean timed = plan != null && plan.hasWakeAlarm();
+        boolean showWakeSettings = plan == null || timed;
+        boolean past = timed && plan.alarmAtMs <= now;
+        boolean listeningPlan = timed && (active || (!past && plan.playMinutes > 0));
+        boolean quiet = !recovery && timed && !active && "scheduled".equals(alarm.state)
+                && alarm.alarmAtMillis == plan.alarmAtMs && !past;
         visibility(settingsCard, !recovery || !"none".equals(alarm.state));
         visibility(planPanel, !recovery);
-        boolean quiet = !recovery && !active && "scheduled".equals(alarm.state)
-                && alarm.alarmAtMillis == plan.alarmAtMs && !past;
         visibility(planTimes, listeningPlan && !quiet);
-        visibility(planValue, listeningPlan || quiet);
-        visibility(planUnit, listeningPlan || quiet);
+        boolean bedtimeTimer = bedtime && !plan.endsAtChapter();
+        visibility(planValue, listeningPlan || quiet || bedtimeTimer);
+        visibility(planUnit, listeningPlan || quiet || bedtimeTimer);
         visibility(planText, !listeningPlan || quiet);
-        setText(planLabel, quiet ? "安静休息" : "本次午休");
-        if (quiet) {
-            setText(planValue, clock(alarm.alarmAtMillis));
-            setText(planUnit, "响铃");
+        String alarmTime = timed ? datedClock(plan.alarmAtMs, now, selectedTemporaryAt > 0) : "";
+        if (bedtime) {
+            setText(planLabel, "睡前听书");
+            if (plan.endsAtChapter()) {
+                String description = "听完当前集后安静停书。";
+                Book book = snap.library.book;
+                if (!active && book != null && snap.library.resumeMs < book.durationMs) {
+                    Location resume = book.locate(snap.library.resumeMs);
+                    long left = book.chapters.get(resume.index).durationMs - resume.offsetMs;
+                    description += "本集还剩 " + countdownText(left) + "。";
+                }
+                setText(planText, description);
+            } else {
+                setText(planValue, Integer.toString(plan.playMinutes));
+                setText(planUnit, "分钟听书");
+                setText(planText, datedClock(plan.stopAtMs, now, false) + " 安静停书。");
+            }
+        } else if (normal) {
+            setText(planLabel, "普通听书");
+            setText(planText, "连续播放，随时停止。");
+        } else if (!timed) {
+            setText(planLabel, "本次助眠");
+            setText(planText, "点播放，选择这次叫醒你的时间。");
+        } else if (quiet) {
+            setText(planLabel, "安静休息");
+            setText(planValue, alarmTime);
+            setText(planUnit, "振动提醒");
             setText(planText, "系统已设置闹钟");
-        } else if (!active && past) {
-            setText(planText, "今天 " + alarmTime + " 的响铃时间已过，选择新的起床时间后即可开始。");
-        } else if (!active && plan.playMinutes == 0) {
-            setText(planText, "可播放时间不足 1 分钟，可单独设置 " + alarmTime + " 的闹钟。");
         } else {
-            setText(planValue, Integer.toString(plan.playMinutes));
-            setText(planUnit, "分钟听书");
-            setText(stopTime, clock(plan.stopAtMs));
-            setText(wakeTime, alarmTime);
-            long quietMs = Math.max(0, plan.alarmAtMs - plan.stopAtMs);
-            long seconds = Math.round(quietMs / 1000d);
-            String duration = seconds % 60 == 0 ? (seconds / 60) + " 分钟" : timestamp(seconds * 1000);
-            setText(quietTime, "停书后安静 " + duration);
-            long available = Math.max(1, plan.alarmAtMs - plan.startAtMs);
-            phaseBar.setProgress((int) (1000L * (plan.stopAtMs - plan.startAtMs) / available));
+            setText(planLabel, "本次助眠");
+            if (!active && past) {
+                setText(planText, "提醒时间已过，请重新选择。");
+            } else if (!active && plan.playMinutes == 0) {
+                setText(planText, "可播放时间不足 1 分钟，可单独设置 " + alarmTime + " 的振动提醒。");
+            } else {
+                setText(planValue, Integer.toString(plan.playMinutes));
+                setText(planUnit, "分钟听书");
+                setText(stopTime, datedClock(plan.stopAtMs, now, false));
+                setText(wakeTime, alarmTime);
+                long seconds = Math.round(Math.max(0, plan.alarmAtMs - plan.stopAtMs) / 1000d);
+                String duration = seconds % 60 == 0 ? (seconds / 60) + " 分钟" : timestamp(seconds * 1000);
+                setText(quietTime, "停书后安静 " + duration);
+                long available = Math.max(1, plan.alarmAtMs - plan.startAtMs);
+                phaseBar.setProgress((int) (1000L * (plan.stopAtMs - plan.startAtMs) / available));
+            }
         }
         visibility(nextPosition, quiet && snap.library.book != null && plan.playMinutes > 0);
         if (quiet) setText(nextPosition, "现在重新收听可播 " + plan.playMinutes + " 分钟，" + clock(plan.stopAtMs) + " 停书。");
-        String alarmInfo = quiet || "none".equals(alarm.state) ? "" : alarm.message;
-        if (!alarmInfo.isEmpty() && alarm.alarmAtMillis > 0) {
-            String date = android.text.format.DateUtils.isToday(alarm.alarmAtMillis) ? ""
-                    : new SimpleDateFormat("M月d日 ", Locale.CHINA).format(new Date(alarm.alarmAtMillis));
-            alarmInfo = date + clock(alarm.alarmAtMillis) + " 闹钟 · " + alarmInfo;
+        boolean ringing = "ringing".equals(alarm.state);
+        boolean pending = "scheduled".equals(alarm.state) || "failed".equals(alarm.state) || "planned".equals(alarm.state);
+        String alarmInfo = "";
+        if (!quiet && alarm.alarmAtMillis > 0 && (pending || ringing || (showWakeSettings && !"none".equals(alarm.state)))) {
+            alarmInfo = datedClock(alarm.alarmAtMillis, now, false)
+                    + (showWakeSettings ? " 闹钟 · " : " 助眠闹钟 · ") + alarm.message;
         }
-        boolean permission = WakeAlarm.hasPermission(this);
-        if (!permission) alarmInfo += (alarmInfo.isEmpty() ? "" : "\n")
-                + "需要在系统中允许“闹钟和提醒”，才能准时叫醒你。";
+        if ("cancelled".equals(alarm.state) && (showWakeSettings || alarm.alarmAtMillis >= now)) {
+            alarmInfo = cancellationText(alarm);
+        }
+        boolean permission = showWakeSettings && WakeAlarm.hasPermission(this);
+        if (showWakeSettings && !permission) alarmInfo += (alarmInfo.isEmpty() ? "" : "\n")
+                + "需要在系统中允许“闹钟和提醒”，才能到点振动。";
         setText(alarmText, alarmInfo);
         visibility(alarmText, !alarmInfo.isEmpty());
-        boolean ringing = "ringing".equals(alarm.state);
-        visibility(alarmAction, ringing || (!active && ("scheduled".equals(alarm.state)
-                || "failed".equals(alarm.state) || "planned".equals(alarm.state))));
-        setText(alarmAction, ringing ? "关闭响铃" : "取消本次闹钟");
-        boolean alreadyScheduled = "scheduled".equals(alarm.state) && alarm.alarmAtMillis == plan.alarmAtMs;
-        visibility(alarmOnlyButton, !recovery && idle && !past && plan.playMinutes == 0 && !alreadyScheduled);
-        visibility(adjustWakeTime, !recovery && !active && past);
-        visibility(retryAlarm, !active && permission && "failed".equals(alarm.state)
-                && alarm.alarmAtMillis > System.currentTimeMillis());
-        visibility(permissionButton, !permission);
-        visibility(notificationButton, !WakeAlarm.canNotify(this));
+        visibility(alarmAction, ringing || (!active && pending));
+        setText(alarmAction, ringing ? "停止振动" : "取消本次闹钟");
+        boolean alreadyScheduled = timed && "scheduled".equals(alarm.state) && alarm.alarmAtMillis == plan.alarmAtMs;
+        visibility(alarmOnlyButton, !recovery && idle && timed && !past && plan.playMinutes == 0 && !alreadyScheduled);
+        boolean temporary = !active && selectedTemporaryAt > 0;
+        setText(adjustWakeTime, temporary ? "修改本次叫醒时间" : "调整起床时间");
+        visibility(adjustWakeTime, !recovery && !active && (past || temporary));
+        visibility(retryAlarm, !active && permission && "failed".equals(alarm.state) && alarm.alarmAtMillis > now);
+        visibility(permissionButton, showWakeSettings && !permission);
+        visibility(notificationButton, showWakeSettings && !WakeAlarm.canNotify(this));
         visibility(alarmButtons, alarmAction.getVisibility() == View.VISIBLE || retryAlarm.getVisibility() == View.VISIBLE);
         visibility(permissionButtons, permissionButton.getVisibility() == View.VISIBLE || notificationButton.getVisibility() == View.VISIBLE);
     }
 
     private String clock(long instant) {
-        return planClock.format(new Date(instant));
+        return CLOCK.format(Instant.ofEpochMilli(instant).atZone(ZoneId.systemDefault()));
+    }
+
+    private String datedClock(long instant, long now, boolean includeToday) {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
+        ZonedDateTime target = Instant.ofEpochMilli(instant).atZone(zone);
+        String day;
+        if (target.toLocalDate().equals(today)) day = includeToday ? "今天 " : "";
+        else if (target.toLocalDate().equals(today.plusDays(1))) day = "明天 ";
+        else day = target.format(DateTimeFormatter.ofPattern("M月d日 ", Locale.CHINA));
+        return day + CLOCK.format(target);
     }
 
     private static String timeOfDay(int minute) {
@@ -702,11 +890,15 @@ public final class MainActivity extends Activity {
 
     private void scheduleWithoutPlayback() {
         PlaybackService.Snapshot snap = PlaybackService.snapshot(this);
-        if (snap.playing || snap.starting || snap.plan.playMinutes != 0
-                || snap.plan.alarmAtMs <= System.currentTimeMillis()) { render(); return; }
+        long now = System.currentTimeMillis();
+        NapPlan plan = previewPlan(snap.library.settings, now, selectedMode(snap, now));
+        if (snap.playing || snap.starting || plan == null || !plan.hasWakeAlarm()
+                || plan.playMinutes != 0 || plan.alarmAtMs <= now) { render(); return; }
         String id = UUID.randomUUID().toString();
-        WakeAlarm.plan(this, id, snap.plan.alarmAtMs);
-        WakeAlarm.schedule(this, id, snap.plan.alarmAtMs);
+        WakeAlarm.planForPlayback(this, id, plan.alarmAtMs);
+        WakeAlarm.schedule(this, id, plan.alarmAtMs);
+        manualMode = null;
+        selectedTemporaryAt = 0;
         render();
     }
 
@@ -779,8 +971,7 @@ public final class MainActivity extends Activity {
                             PlaybackService.Snapshot current = PlaybackService.snapshot(this);
                             if (current.playing || current.starting || Jobs.importing || Jobs.exporting
                                     || !current.library.canReplay(entry)) return;
-                            PlaybackService.replay(this, entry);
-                            showHistory(false);
+                            beginListening(entry.id, false);
                         });
                         replayButtons.add(replay);
                         add(row, replay, 13);
@@ -815,9 +1006,241 @@ public final class MainActivity extends Activity {
         if (Jobs.importing || Jobs.exporting) return;
         PlaybackService.Snapshot state = PlaybackService.snapshot(this);
         if (state.playing || state.starting) PlaybackService.pause(this);
-        else if (!state.starting && state.library.book != null) PlaybackService.start(this);
+        else if (state.library.book != null) beginListening(null, false);
     }
 
+
+    private void beginListening(String historyId, boolean fromNextChapter) {
+        PlaybackService.Snapshot snapshot = PlaybackService.snapshot(this);
+        if (snapshot.playing || snapshot.starting || snapshot.library.book == null
+                || Jobs.importing || Jobs.exporting) return;
+        if (fromNextChapter && (!snapshot.library.book.id.equals(nextChapterBookId)
+                || nextChapterStart < 0 || nextChapterStart != snapshot.library.nextChapterStartMs())) return;
+        long now = System.currentTimeMillis();
+        NapPlan plan = previewPlan(snapshot.library.settings, now, selectedMode(snapshot, now));
+        if (plan == null || (plan.hasWakeAlarm() && plan.alarmAtMs <= now)) {
+            openTemporaryPicker(selectedTemporaryAt);
+            return;
+        }
+        if (plan.hasWakeAlarm() && plan.playMinutes < 1) {
+            showMessage("可播放时间不足 1 分钟，请选择稍晚的叫醒时间。");
+            render();
+            return;
+        }
+        manualMode = null;
+        selectedTemporaryAt = 0;
+        bedtimeMinutes = 0;
+        if (fromNextChapter) PlaybackService.startAt(this, nextChapterBookId, plan, nextChapterStart);
+        else if (historyId == null) PlaybackService.start(this, plan);
+        else {
+            PlaybackService.replay(this, historyId, plan);
+            showHistory(false);
+        }
+        render();
+    }
+
+    private void openBedtimePicker(Bundle draft) {
+        if (bedtimePicker != null && bedtimePicker.dialog.isShowing()) return;
+        bedtimePicker = new BedtimePicker();
+        bedtimePicker.show(draft);
+    }
+
+    private final class BedtimePicker {
+        private final RadioGroup choices = new RadioGroup(MainActivity.this);
+        private final RadioButton chapter = option("听完当前集");
+        private final RadioButton duration = option("按时长");
+        private final EditText minutes = new EditText(MainActivity.this);
+        private AlertDialog dialog;
+
+        private RadioButton option(String title) {
+            RadioButton option = new RadioButton(MainActivity.this);
+            option.setId(View.generateViewId());
+            option.setText(title);
+            option.setContentDescription(title);
+            option.setButtonDrawable(null);
+            option.setGravity(Gravity.CENTER);
+            option.setPadding(dp(3), dp(3), dp(3), dp(3));
+            option.setTextSize(15);
+            option.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            option.setMinHeight(dp(48));
+            choices.addView(option, new RadioGroup.LayoutParams(0, WRAP, 1));
+            return option;
+        }
+
+        private void styleOption(RadioButton option, boolean checked) {
+            String title = option.getContentDescription().toString();
+            option.setText(checked ? "✓  " + title : title);
+            option.setTextColor(checked ? palette.text : palette.muted);
+            option.setBackground(new RippleDrawable(ColorStateList.valueOf(0x20496674),
+                    shape(checked ? palette.card : Color.TRANSPARENT, 12), null));
+            option.setElevation(checked ? dp(2) : 0);
+        }
+
+        void show(Bundle draft) {
+            PlaybackService.Snapshot snap = PlaybackService.snapshot(MainActivity.this);
+            boolean active = snap.playing || snap.starting;
+            int selected = active
+                    ? (snap.plan.isBedtime() && !snap.plan.endsAtChapter() ? snap.plan.playMinutes : 0)
+                    : (manualMode == Mode.BEDTIME ? bedtimeMinutes : 0);
+            NapSettings settings = active ? snap.plan.settings : snap.library.settings;
+            int suggested = selected > 0 ? selected : settings.maxPlayMinutes;
+            LinearLayout content = vertical();
+            content.setFocusableInTouchMode(true);
+            choices.setOrientation(LinearLayout.HORIZONTAL);
+            choices.setBaselineAligned(false);
+            choices.setPadding(dp(4), dp(4), dp(4), dp(4));
+            choices.setBackground(shape(palette.raised, 15));
+            add(content, choices, 0);
+            boolean stack = getResources().getConfiguration().fontScale > 1.35f
+                    || getResources().getConfiguration().screenWidthDp < 345;
+            LinearLayout amount = stack ? vertical() : horizontal();
+            amount.setGravity(Gravity.CENTER_VERTICAL);
+            minutes.setId(View.generateViewId());
+            minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+            minutes.setSingleLine(true);
+            minutes.setMinHeight(dp(48));
+            minutes.setMinWidth(dp(40));
+            minutes.setPadding(dp(2), 0, dp(2), 0);
+            minutes.setBackground(null);
+            minutes.setGravity(Gravity.CENTER);
+            minutes.setTextSize(21);
+            minutes.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            minutes.setSelectAllOnFocus(true);
+            minutes.setTextColor(palette.text);
+            minutes.setHint("播放分钟数");
+            minutes.setText(draft == null ? Integer.toString(suggested) : draft.getString("minutes"));
+            TextView label = text("播放分钟数", 15, palette.text, true);
+            label.setLabelFor(minutes.getId());
+            amount.addView(label, stack ? new LinearLayout.LayoutParams(MATCH, WRAP)
+                    : new LinearLayout.LayoutParams(0, WRAP, 1));
+            LinearLayout stepper = horizontal();
+            stepper.setGravity(Gravity.CENTER_VERTICAL);
+            stepper.setBackground(ListeningDialog.shape(palette.card, dp(12), palette.line));
+            Button minus = step("−", "减少一分钟", -1, suggested);
+            Button plus = step("+", "增加一分钟", 1, suggested);
+            stepper.addView(minus, dp(48), WRAP);
+            stepper.addView(minutes, new LinearLayout.LayoutParams(dp(50), WRAP));
+            stepper.addView(text("分钟", 13, palette.muted, false));
+            stepper.addView(plus, dp(48), WRAP);
+            amount.addView(stepper);
+            add(content, amount, 18);
+            choices.setOnCheckedChangeListener((group, id) -> {
+                boolean timed = id == duration.getId();
+                styleOption(chapter, !timed);
+                styleOption(duration, timed);
+                if (!timed && minutes.hasFocus()) {
+                    android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+                    if (ime != null) ime.hideSoftInputFromWindow(minutes.getWindowToken(), 0);
+                    minutes.clearFocus();
+                }
+                visibility(amount, timed);
+            });
+            boolean byDuration = draft == null ? selected > 0 : draft.getBoolean("byDuration");
+            choices.check(byDuration ? duration.getId() : chapter.getId());
+            boolean wide = getResources().getConfiguration().screenWidthDp >= 668;
+            dialog = new ListeningDialog(MainActivity.this, palette, "睡前听书", content, wide ? 406 : 372);
+            dialog.setOnDismissListener(ignored -> {
+                if (bedtimePicker == this) {
+                    bedtimePicker = null;
+                    if (!isDestroyed()) render();
+                }
+            });
+            dialog.show();
+            render();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> confirm());
+            if (draft != null && draft.getBoolean("editing") && byDuration) {
+                minutes.requestFocus();
+                minutes.setSelection(Math.min(draft.getInt("cursor"), minutes.length()));
+            }
+        }
+
+        private Button step(String glyph, String name, int delta, int suggested) {
+            Button control = button(glyph, Tone.PLAIN);
+            control.setContentDescription(name);
+            control.setPadding(0, 0, 0, 0);
+            control.setTextSize(23);
+            control.setOnClickListener(v -> {
+                long current;
+                try { current = Integer.parseInt(minutes.getText().toString()); }
+                catch (NumberFormatException e) { current = suggested; }
+                int value = (int) Math.max(1, Math.min(Integer.MAX_VALUE, current + delta));
+                minutes.setText(Integer.toString(value));
+                minutes.setSelection(minutes.length());
+                minutes.setError(null);
+            });
+            return control;
+        }
+
+        private Bundle saveDraft() {
+            Bundle draft = new Bundle();
+            draft.putBoolean("byDuration", duration.isChecked());
+            draft.putString("minutes", minutes.getText().toString());
+            draft.putBoolean("editing", minutes.hasFocus());
+            draft.putInt("cursor", Math.max(0, minutes.getSelectionEnd()));
+            return draft;
+        }
+
+        private void confirm() {
+            int chosen = 0;
+            if (duration.isChecked()) {
+                try {
+                    chosen = Integer.parseInt(minutes.getText().toString().trim());
+                    if (chosen < 1) throw new NumberFormatException();
+                } catch (NumberFormatException error) {
+                    minutes.requestFocus();
+                    minutes.setError("请输入大于 0 的整数分钟数");
+                    return;
+                }
+            }
+            PlaybackService.Snapshot current = PlaybackService.snapshot(MainActivity.this);
+            boolean active = current.playing || current.starting;
+            if (active && current.plan.isBedtime() && current.plan.playMinutes == chosen) {
+                dialog.dismiss();
+                return;
+            }
+            NapSettings settings = active ? current.plan.settings : current.library.settings;
+            NapPlan plan = bedtimePlan(settings, System.currentTimeMillis(), chosen);
+            manualMode = active ? null : Mode.BEDTIME;
+            selectedTemporaryAt = 0;
+            bedtimeMinutes = active ? 0 : chosen;
+            dialog.dismiss();
+            WakeAlarm.Status cancelled = PlaybackService.switchToBedtime(MainActivity.this, plan);
+            if (cancelled != null) showMessage(cancellationText(cancelled));
+            render();
+        }
+    }
+
+    private void openTemporaryPicker(long existing) {
+        openTemporaryPicker(existing, null);
+    }
+
+    private void openTemporaryPicker(long existing, Bundle draft) {
+        if (temporaryDialog != null && temporaryDialog.isShowing()) return;
+        WakeTimeEditor editor = new WakeTimeEditor(this, palette, existing, draft,
+                (target, now) -> datedClock(target, now, true));
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 668;
+        AlertDialog dialog = new ListeningDialog(this, palette, "这次几点叫醒你？", editor, wide ? 554 : 372);
+        temporaryDialog = dialog;
+        temporaryEditor = editor;
+        dialog.setOnDismissListener(ignored -> {
+            if (temporaryDialog == dialog) {
+                temporaryDialog = null;
+                temporaryEditor = null;
+                if (!isDestroyed()) render();
+            }
+        });
+        dialog.show();
+        render();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            long confirmed = editor.confirm();
+            if (confirmed == 0) return;
+            manualMode = Mode.NAP;
+            bedtimeMinutes = 0;
+            selectedTemporaryAt = confirmed;
+            dialog.dismiss();
+            render();
+        });
+    }
 
     private void editSettings() {
         openSettings(null);
@@ -834,15 +1257,23 @@ public final class MainActivity extends Activity {
         private final String[] notes = getResources().getStringArray(R.array.nap_setting_notes);
         private final NapSettings original = store.snapshot().settings;
         private final int[] values = {original.delayMinutes, original.playPercent, original.maxPlayMinutes,
-                original.replayPercent, original.awakeMinutes, original.reconnectMinutes};
-        private final int[] minimum = {0, 1, 1, 0, 0, 1};
-        private final int[] maximum = {120, 100, 180, 100, 120, 60};
-        private final String[] units = {"分钟", "%", "分钟", "%", "分钟", "分钟"};
+                original.replayPercent, original.awakeMinutes};
+        private final int[] minimum = {0, 1, 1, 0, 0};
+        private final int[] maximum = {120, 100, 180, 100, 120};
+        private final String[] units = {"分钟", "%", "分钟", "%", "分钟"};
         private final EditText[] inputs = new EditText[values.length];
+        private final View[] rows = new View[names.length];
         private final List<Runnable> colorUpdates = new ArrayList<>();
         private final LinearLayout fields = vertical();
         private final ScrollView scroll = new ScrollView(MainActivity.this);
+        private final android.graphics.drawable.ColorDrawable pageBackground =
+                new android.graphics.drawable.ColorDrawable(palette.background);
+        private final boolean wide = getResources().getConfiguration().screenWidthDp >= 720;
         private int wake = original.wakeMinutes;
+        private int reconnect = original.reconnectMinutes;
+        private boolean regularEnabled = original.regularWindowEnabled;
+        private int regularStart = original.regularStartMinutes;
+        private int pickerField;
         private AlertDialog dialog, note;
         private TimePickerDialog picker;
         private final Button[] helpButtons = new Button[names.length];
@@ -853,93 +1284,345 @@ public final class MainActivity extends Activity {
         private HelpFocusReturn focusReturn;
 
         void show(Bundle draft) {
-            if (draft != null) wake = draft.getInt("wake", wake);
+            if (draft != null) {
+                wake = draft.getInt("wake", wake);
+                regularEnabled = draft.getBoolean("regularEnabled", regularEnabled);
+                regularStart = draft.getInt("regularStart", regularStart);
+                reconnect = draft.getInt("reconnect", reconnect);
+            }
             String[] raw = draft == null ? null : draft.getStringArray("rawValues");
-            fields.setPadding(dp(18), dp(6), dp(18), dp(10));
-            // Keep the keyboard from initially opening on a number input. Only the
-            // individual controls, not this input-focus holder, belong in the reading order.
-            fields.setFocusableInTouchMode(true);
-            fields.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            scroll.addView(fields);
-            TextView hint = text("播放设置保存后，从下次收听生效。配色选择后立即生效。", 14, palette.muted, false);
-            add(fields, hint, 0);
-            colorUpdates.add(() -> hint.setTextColor(palette.muted));
-
-            Button time = button(timeOfDay(wake), Tone.SECONDARY);
-            time.setContentDescription(names[0] + "  " + timeOfDay(wake));
-            time.setOnClickListener(v -> openTimePicker(time, null));
-            addField(0, time, time);
-            colorUpdates.add(() -> applyTone(time, Tone.SECONDARY));
-
-            for (int i = 0; i < inputs.length; i++) {
-                EditText input = new EditText(MainActivity.this);
-                input.setSingleLine(true);
-                input.setInputType(InputType.TYPE_CLASS_NUMBER);
-                input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
-                input.setGravity(Gravity.CENTER);
-                input.setMinHeight(dp(48));
-                input.setText(raw != null && i < raw.length ? raw[i] : Integer.toString(values[i]));
-                inputs[i] = input;
-                TextView unit = text(units[i], 14, palette.muted, false);
-                unit.setPadding(dp(4), 0, 0, 0);
-                LinearLayout value = horizontal();
-                value.setGravity(Gravity.CENTER_VERTICAL);
-                int inputWidth = Math.max(dp(60), (int)Math.ceil(input.getPaint().measureText("888"))
-                        + input.getCompoundPaddingLeft() + input.getCompoundPaddingRight());
-                value.addView(input, new LinearLayout.LayoutParams(inputWidth, WRAP));
-                value.addView(unit, new LinearLayout.LayoutParams(WRAP, WRAP));
-                addField(i + 1, value, input);
-                colorUpdates.add(() -> {
-                    input.setTextColor(palette.text);
-                    input.setHighlightColor((palette.accent & 0x00ffffff) | 0x40000000);
-                    input.setBackgroundTintList(new ColorStateList(
-                            new int[][]{{android.R.attr.state_focused}, {}},
-                            new int[]{palette.accent, palette.muted}));
-                    unit.setTextColor(palette.muted);
-                });
+            if (raw != null && raw.length == 6 && !draft.containsKey("reconnect")) {
+                if ("1".equals(raw[5])) reconnect = 1;
+                if ("3".equals(raw[5])) reconnect = 3;
             }
 
-            android.widget.RadioGroup choices = new android.widget.RadioGroup(MainActivity.this);
-            choices.setOrientation(LinearLayout.VERTICAL);
-            android.widget.RadioButton light = appearanceChoice(choices, "浅色雾蓝灰");
-            android.widget.RadioButton burgundy = appearanceChoice(choices, "深酒红");
-            choices.check("burgundy".equals(appearance()) ? burgundy.getId() : light.getId());
-            choices.setOnCheckedChangeListener((group, id) -> {
-                setAppearance(id == burgundy.getId() ? "burgundy" : "light");
-                updateColors();
+            int margin = dp(wide ? 28 : 16);
+            fields.setPadding(margin, dp(wide ? 24 : 4), margin, dp(wide ? 3 : 0));
+            fields.setFocusableInTouchMode(true);
+            fields.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            scroll.addView(fields);
+            TextView title = text("午睡设置", wide ? 31 : 27, palette.text, true);
+            if (!wide) title.setIncludeFontPadding(false);
+            heading(title);
+            add(fields, title, 0);
+            TextView hint = text("播放设置下次收听生效，配色立即生效。", 14, palette.muted, false);
+            if (!wide) hint.setIncludeFontPadding(false);
+            add(fields, hint, wide ? 6 : 2);
+            colorUpdates.add(() -> {
+                title.setTextColor(palette.text);
+                hint.setTextColor(palette.muted);
             });
-            addField(7, choices, choices);
 
-            dialog = new AlertDialog.Builder(MainActivity.this).setTitle("午睡设置")
-                    .setView(scroll).setNegativeButton("取消", null).setPositiveButton("保存", null).create();
-            dialog.setOnShowListener(ignored -> {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save());
-                updateColors();
+            LinearLayout groups = wide ? horizontal() : vertical();
+            groups.setBaselineAligned(false);
+            add(fields, groups, wide ? 18 : 6);
+            LinearLayout times = group("时段与提醒", R.drawable.ic_settings_day);
+            LinearLayout playback = group("播放与续听", R.drawable.ic_settings_book);
+            if (wide) {
+                groups.addView(times, new LinearLayout.LayoutParams(0, MATCH, 1));
+                LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, MATCH, 1);
+                right.setMarginStart(dp(14));
+                groups.addView(playback, right);
+            } else {
+                add(groups, times, 0);
+                add(groups, playback, 6);
+            }
+
+            Switch regular = new Switch(MainActivity.this);
+            regular.setContentDescription(names[8]);
+            regular.setMinHeight(dp(48));
+            regular.setSwitchMinWidth(dp(44));
+            regular.setSplitTrack(false);
+            GradientDrawable track = shape(palette.accent, 16);
+            track.setSize(dp(48), dp(24));
+            regular.setTrackDrawable(track);
+            GradientDrawable knob = shape(palette.card, 12);
+            knob.setSize(dp(24), dp(24));
+            regular.setThumbTintList(null);
+            regular.setThumbDrawable(knob);
+            regular.setChecked(regularEnabled);
+            regular.setOnCheckedChangeListener((view, enabled) -> regularEnabled = enabled);
+            colorUpdates.add(() -> {
+                ColorStateList trackColors = new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                        new int[]{palette.accent, palette.muted});
+                regular.setTrackTintList(trackColors);
+                knob.setStroke(dp(3), trackColors);
+                knob.setColor(palette.card);
             });
+            addField(times, 8, regular);
+            Button start = timeButton(9, regularStart);
+            addField(times, 9, start);
+            Button time = timeButton(0, wake);
+            addField(times, 0, time);
+            for (int i = 0; i < inputs.length; i++) {
+                String initial = raw != null && i < raw.length ? raw[i] : Integer.toString(values[i]);
+                addField(i == 0 ? times : playback, i + 1, numberControl(i, initial));
+            }
+            addField(playback, 6, reconnectControl());
+            LinearLayout colors = group(null, 0);
+            add(fields, colors, wide ? 14 : 6);
+            addField(colors, 7, paletteControl());
+
+            dialog = new AlertDialog.Builder(MainActivity.this, R.style.NapSettingsPage)
+                    .setView(scroll).setNegativeButton("取消", null)
+                    .setPositiveButton("保存设置", null).create();
             dialog.setOnDismissListener(ignored -> {
                 cancelHelpReturn();
                 if (settingsForm == this) settingsForm = null;
             });
+            android.view.Window window = dialog.getWindow();
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             dialog.show();
+            window.setLayout(MATCH, MATCH);
+            configurePageWindow(window);
+            styleFooter();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save());
+            updateColors();
             if (draft != null) {
                 restorePosition(draft, null);
                 int index = draft.getInt("note", -1);
                 if (index >= 0 && index < names.length) {
                     showNote(index, draft, draft.getInt("noteScroll"));
                 } else if (draft.containsKey("picker")) {
-                    openTimePicker(time, draft.getBundle("picker"));
+                    int field = draft.getInt("pickerField");
+                    openTimePicker(field == 9 ? start : time, field, draft.getBundle("picker"));
                 }
             }
         }
 
-        private void openTimePicker(Button time, Bundle saved) {
+        private void configurePageWindow(android.view.Window window) {
+            window.setBackgroundDrawable(pageBackground);
+            ViewGroup content = dialog.findViewById(android.R.id.content);
+            if (content != null && content.getChildCount() > 0) {
+                // The platform alert layout normally wraps a floating dialog. On this page
+                // its action bar belongs at the bottom even when both columns are short.
+                View panel = content.getChildAt(0);
+                ViewGroup.LayoutParams lp = panel.getLayoutParams();
+                lp.height = MATCH;
+                panel.setLayoutParams(lp);
+            }
+            View decor = window.getDecorView();
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                android.view.WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    controller.setSystemBarsAppearance(light, light);
+                }
+                decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                    Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime()
+                            | WindowInsets.Type.displayCutout());
+                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                    return WindowInsets.CONSUMED;
+                });
+            }
+            decor.requestApplyInsets();
+        }
+
+        private void styleFooter() {
+            Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            int side = dp(wide ? 28 : 16);
+            if (save.getParent() instanceof LinearLayout) {
+                LinearLayout footer = (LinearLayout)save.getParent();
+                footer.setPadding(side, dp(4), side, dp(wide ? 16 : 6));
+            }
+            for (Button action : new Button[]{cancel, save}) {
+                action.setLetterSpacing(0);
+                action.setTextSize(15);
+                action.setMinWidth(dp(action == save ? 128 : 76));
+                action.setMinimumHeight(dp(44));
+                action.setMinHeight(dp(44));
+                action.setPadding(dp(14), dp(5), dp(14), dp(5));
+                if (action.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams params = (LinearLayout.LayoutParams)action.getLayoutParams();
+                    params.height = WRAP;
+                    params.setMarginStart(dp(action == save ? 10 : 0));
+                    action.setLayoutParams(params);
+                }
+                colorUpdates.add(() -> applyTone(action, action == save ? Tone.PRIMARY : Tone.SECONDARY));
+            }
+        }
+
+        private LinearLayout group(String title, int icon) {
+            LinearLayout group = vertical();
+            group.setPadding(dp(wide ? 16 : 12), 0, dp(wide ? 16 : 12), 0);
+            colorUpdates.add(() -> {
+                group.setBackground(outline(palette.card, palette.line, 14));
+                // A 1 px rule stays subtle on both Fold displays.
+                GradientDrawable divider = new GradientDrawable();
+                divider.setColor(palette.line);
+                divider.setSize(1, 1);
+                group.setDividerDrawable(divider);
+                group.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+            });
+            if (title != null) {
+                TextView caption = text(title, 14, palette.accent, true);
+                caption.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
+                caption.setCompoundDrawablePadding(dp(6));
+                caption.setGravity(Gravity.CENTER_VERTICAL);
+                caption.setMinHeight(dp(wide ? 42 : 27));
+                if (Build.VERSION.SDK_INT >= 28) caption.setAccessibilityHeading(true);
+                add(group, caption, 0);
+                colorUpdates.add(() -> {
+                    caption.setTextColor(palette.accent);
+                    caption.setCompoundDrawableTintList(ColorStateList.valueOf(palette.accent));
+                });
+            }
+            return group;
+        }
+
+        private GradientDrawable outline(int fill, int stroke, int radius) {
+            GradientDrawable surface = shape(fill, radius);
+            surface.setStroke(dp(1), stroke);
+            return surface;
+        }
+
+        private Button timeButton(int field, int minutes) {
+            Button time = button(timeOfDay(minutes), Tone.SECONDARY);
+            time.setTextSize(15);
+            time.setMinHeight(dp(30));
+            time.setMinimumHeight(dp(30));
+            time.setPadding(dp(9), dp(3), dp(9), dp(3));
+            time.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_settings_clock, 0, 0, 0);
+            time.setCompoundDrawablePadding(dp(5));
+            time.setContentDescription(names[field] + "  " + timeOfDay(minutes));
+            time.setOnClickListener(v -> openTimePicker(time, field, null));
+            colorUpdates.add(() -> {
+                time.setTextColor(palette.accent);
+                time.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22496674),
+                        outline(palette.background, palette.line, 7), null));
+                time.setCompoundDrawableTintList(ColorStateList.valueOf(palette.accent));
+            });
+            return time;
+        }
+
+        private LinearLayout numberControl(int i, String raw) {
+            android.widget.SeekBar slider = new android.widget.SeekBar(MainActivity.this);
+            slider.setContentDescription(names[i + 1] + "滑杆");
+            slider.setMin(minimum[i]);
+            slider.setMax(maximum[i]);
+            slider.setKeyProgressIncrement(1);
+            slider.setSplitTrack(false);
+            slider.setPadding(dp(7), 0, dp(7), 0);
+            slider.setProgressDrawable(getDrawable(R.drawable.settings_slider_track));
+            slider.setProgress(values[i]);
+
+            EditText input = new EditText(MainActivity.this);
+            inputs[i] = input;
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            input.setSingleLine(true);
+            input.setTextSize(16);
+            input.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            input.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            input.setPadding(0, 0, 0, 0);
+            input.setBackground(null);
+            input.setMinWidth(0);
+            input.setMinimumWidth(0);
+            input.setSelectAllOnFocus(true);
+            input.setContentDescription(names[i + 1] + "精确输入");
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            NumberSync binding = new NumberSync(slider, input);
+            input.addTextChangedListener(binding);
+            slider.setOnSeekBarChangeListener(binding);
+            input.setText(raw);
+
+            TextView unit = text(units[i], 11, palette.muted, true);
+            unit.setGravity(Gravity.START);
+            LinearLayout box = horizontal();
+            box.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            box.setPadding(dp(3), dp(4), dp(3), dp(4));
+            int digits = Math.max(dp(32), (int)Math.ceil(input.getPaint().measureText("888")) + dp(3));
+            int suffix = Math.max(dp(23), (int)Math.ceil(unit.getPaint().measureText("分钟")));
+            box.addView(input, new LinearLayout.LayoutParams(digits, WRAP));
+            LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(suffix, WRAP);
+            up.setMarginStart(dp(3));
+            box.addView(unit, up);
+            box.setOnClickListener(v -> {
+                input.requestFocus();
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+            box.setFocusable(false);
+            box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+            LinearLayout value = horizontal();
+            value.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            value.setBaselineAligned(false);
+            value.addView(slider, new LinearLayout.LayoutParams(dp(wide ? 110 : 124), dp(48)));
+            LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+            boxParams.setMarginStart(dp(5));
+            value.addView(box, boxParams);
+
+            colorUpdates.add(() -> {
+                input.setTextColor(palette.accent);
+                input.setHighlightColor((palette.accent & 0x00ffffff) | 0x40000000);
+                unit.setTextColor(palette.muted);
+                box.setBackground(outline(palette.background, input.hasFocus() ? palette.accent : palette.line, 7));
+                slider.setProgressTintList(ColorStateList.valueOf(palette.accent));
+                slider.setProgressBackgroundTintList(ColorStateList.valueOf(palette.quietLine));
+                GradientDrawable thumb = outline(palette.accent, palette.line, 5);
+                thumb.setSize(dp(13), dp(19));
+                slider.setThumbTintList(null);
+                slider.setThumb(thumb);
+            });
+            input.setOnFocusChangeListener((v, focused) ->
+                    box.setBackground(outline(palette.background, focused ? palette.accent : palette.line, 7)));
+            return value;
+        }
+
+        private final class NumberSync implements android.text.TextWatcher, android.widget.SeekBar.OnSeekBarChangeListener {
+            private final android.widget.SeekBar slider;
+            private final EditText input;
+            private boolean updatingFromText;
+
+            NumberSync(android.widget.SeekBar slider, EditText input) {
+                this.slider = slider;
+                this.input = input;
+            }
+
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                if (text.length() == 0) return;
+                try {
+                    int n = Integer.parseInt(text.toString());
+                    if (n >= slider.getMin() && n <= slider.getMax() && n != slider.getProgress()) {
+                        updatingFromText = true;
+                        slider.setProgress(n);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Keep incomplete or out-of-range input editable until Save validates it.
+                } finally {
+                    updatingFromText = false;
+                }
+            }
+
+            @Override public void onProgressChanged(android.widget.SeekBar bar, int value, boolean fromUser) {
+                if (updatingFromText) return;
+                input.setText(Integer.toString(value));
+                input.setSelection(input.length());
+            }
+
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void afterTextChanged(android.text.Editable s) {}
+            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+        }
+
+        private void openTimePicker(Button time, int field, Bundle saved) {
             cancelHelpReturn();
             markInitialHelpButton(null);
+            pickerField = field;
+            int initial = field == 9 ? regularStart : wake;
             picker = new TimePickerDialog(MainActivity.this, (view, hour, minute) -> {
-                wake = hour * 60 + minute;
-                time.setText(timeOfDay(wake));
-                time.setContentDescription(names[0] + "  " + timeOfDay(wake));
-            }, wake / 60, wake % 60, true);
+                int selected = hour * 60 + minute;
+                if (field == 9) regularStart = selected;
+                else wake = selected;
+                time.setText(timeOfDay(selected));
+                time.setContentDescription(names[field] + "  " + timeOfDay(selected));
+            }, initial / 60, initial % 60, true);
             picker.setOnDismissListener(ignored -> picker = null);
             if (saved != null) picker.onRestoreInstanceState(saved);
             if (!picker.isShowing()) picker.show();
@@ -948,6 +1631,10 @@ public final class MainActivity extends Activity {
         private Bundle saveDraft() {
             Bundle draft = noteReturn == null ? capturePosition() : new Bundle(noteReturn);
             draft.putInt("wake", wake);
+            draft.putBoolean("regularEnabled", regularEnabled);
+            draft.putInt("regularStart", regularStart);
+            draft.putInt("reconnect", reconnect);
+            draft.putInt("pickerField", pickerField);
             String[] raw = new String[inputs.length];
             for (int i = 0; i < inputs.length; i++) raw[i] = inputs[i].getText().toString();
             draft.putStringArray("rawValues", raw);
@@ -965,10 +1652,11 @@ public final class MainActivity extends Activity {
             // Rows can wrap differently when the fold changes. Keep the top visible
             // row and its offset instead of relying on the old window height.
             for (int i = 0; i < helpButtons.length; i++) {
-                View row = fieldRow(i);
-                if (row.getBottom() > y && row.getTop() <= y) {
+                View row = rows[i];
+                int top = rowTop(row);
+                if (top + row.getHeight() > y && top <= y) {
                     result.putInt("row", i);
-                    result.putInt("offset", y - row.getTop());
+                    result.putInt("offset", y - top);
                     break;
                 }
             }
@@ -984,8 +1672,11 @@ public final class MainActivity extends Activity {
             return result;
         }
 
-        private View fieldRow(int index) {
-            return (View) helpButtons[index].getParent().getParent();
+        private int rowTop(View row) {
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            row.getDrawingRect(bounds);
+            fields.offsetDescendantRectToMyCoords(row, bounds);
+            return bounds.top;
         }
 
         private void restorePosition(Bundle position, Button returnButton) {
@@ -1007,8 +1698,8 @@ public final class MainActivity extends Activity {
                 int row = position.getInt("row", -1);
                 int y = position.getInt("scrollY");
                 if (row >= 0 && row < helpButtons.length) {
-                    View anchor = fieldRow(row);
-                    y = anchor.getTop() + Math.min(position.getInt("offset"), anchor.getHeight() - 1);
+                    View anchor = rows[row];
+                    y = rowTop(anchor) + Math.min(position.getInt("offset"), anchor.getHeight() - 1);
                 }
                 scroll.scrollTo(0, y);
                 android.view.accessibility.AccessibilityManager manager =
@@ -1092,32 +1783,99 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
         }
 
-        private android.widget.RadioButton appearanceChoice(android.widget.RadioGroup group, String title) {
-            android.widget.RadioButton choice = new android.widget.RadioButton(MainActivity.this);
+        private RadioGroup segmentGroup() {
+            RadioGroup group = new RadioGroup(MainActivity.this) {
+                @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                    int width = getPaddingLeft() + getPaddingRight();
+                    for (int i = 0; i < getChildCount(); i++) {
+                        View item = getChildAt(i);
+                        item.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+                        width += item.getMeasuredWidth();
+                    }
+                    setOrientation(MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED
+                            && width > MeasureSpec.getSize(widthSpec) ? VERTICAL : HORIZONTAL);
+                    super.onMeasure(widthSpec, heightSpec);
+                }
+            };
+            group.setPadding(dp(2), dp(2), dp(2), dp(2));
+            colorUpdates.add(() -> group.setBackground(shape(palette.raised, 8)));
+            return group;
+        }
+
+        private RadioButton segment(RadioGroup group, String text, int dot) {
+            RadioButton choice = new RadioButton(MainActivity.this);
             choice.setId(View.generateViewId());
-            choice.setText(title);
-            choice.setTextSize(15);
-            choice.setMinHeight(dp(48));
-            group.addView(choice, new android.widget.RadioGroup.LayoutParams(WRAP, WRAP));
+            choice.setText(text);
+            choice.setTextSize(13);
+            choice.setSingleLine();
+            choice.setGravity(Gravity.CENTER);
+            choice.setButtonDrawable(null);
+            choice.setMinHeight(dp(31));
+            choice.setMinWidth(0);
+            choice.setPadding(dp(7), dp(3), dp(7), dp(3));
+            choice.setCompoundDrawablePadding(dp(4));
+            group.addView(choice, new RadioGroup.LayoutParams(WRAP, WRAP));
             colorUpdates.add(() -> {
-                choice.setTextColor(palette.text);
-                choice.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                        new int[]{palette.accent, palette.muted}));
+                boolean checked = choice.isChecked();
+                choice.setTextColor(checked ? palette.accent : palette.muted);
+                choice.setTypeface(Typeface.create(checked ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+                choice.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22496674),
+                        checked ? outline(palette.card, palette.line, 6) : shape(Color.TRANSPARENT, 6), null));
+                GradientDrawable swatch = dot == 0 ? null : shape(dot, 3);
+                if (swatch != null) swatch.setBounds(0, 0, dp(9), dp(9));
+                Drawable tick = checked ? getDrawable(R.drawable.ic_settings_tick).mutate() : null;
+                if (tick != null) {
+                    tick.setTint(palette.accent);
+                    tick.setBounds(0, 0, dp(11), dp(11));
+                }
+                choice.setCompoundDrawablesRelative(swatch, null, tick, null);
             });
             return choice;
         }
 
-        private void addField(int index, View value, View labeledControl) {
+        private View reconnectControl() {
+            RadioGroup group = segmentGroup();
+            RadioButton one = segment(group, "1 分钟", 0);
+            RadioButton three = segment(group, "3 分钟", 0);
+            if (reconnect == 1 || reconnect == 3) group.check(reconnect == 1 ? one.getId() : three.getId());
+            LinearLayout stack = vertical();
+            stack.setGravity(Gravity.END);
+            TextView legacy = text("原值 " + reconnect + " 分钟", 12, palette.muted, false);
+            legacy.setVisibility(reconnect == 1 || reconnect == 3 ? View.GONE : View.VISIBLE);
+            stack.addView(legacy, new LinearLayout.LayoutParams(WRAP, WRAP));
+            stack.addView(group, new LinearLayout.LayoutParams(WRAP, WRAP));
+            colorUpdates.add(() -> legacy.setTextColor(palette.muted));
+            group.setOnCheckedChangeListener((g, id) -> {
+                reconnect = id == one.getId() ? 1 : 3;
+                legacy.setVisibility(View.GONE);
+                updateColors();
+            });
+            return stack;
+        }
+
+        private RadioGroup paletteControl() {
+            RadioGroup group = segmentGroup();
+            RadioButton light = segment(group, "浅色雾蓝灰", NapPalette.MIST.accent);
+            RadioButton wine = segment(group, "深酒红", NapPalette.BURGUNDY.accent);
+            group.check("burgundy".equals(appearance()) ? wine.getId() : light.getId());
+            group.setOnCheckedChangeListener((g, id) -> {
+                setAppearance(id == wine.getId() ? "burgundy" : "light");
+                updateColors();
+            });
+            return group;
+        }
+
+        private void addField(LinearLayout group, int index, View value) {
             String name = names[index];
-            TextView label = text(name, 16, palette.text, true);
-            label.setPadding(0, dp(12), 0, 0);
-            if (labeledControl.getId() == View.NO_ID) labeledControl.setId(View.generateViewId());
-            label.setLabelFor(labeledControl.getId());
+            TextView label = text(name, 14, palette.text, true);
+            if (value.getId() == View.NO_ID) value.setId(View.generateViewId());
+            // Complex controls provide more specific descriptions on their individual children.
+            if (value instanceof Button) label.setLabelFor(value.getId());
             Button info = button("ⓘ", Tone.PLAIN);
             info.setTextSize(14);
             info.setIncludeFontPadding(false);
-            info.setGravity(Gravity.TOP | Gravity.START);
-            info.setPadding(dp(1), dp(6), 0, 0);
+            info.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            info.setPadding(dp(6), 0, 0, 0);
             info.setContentDescription("查看" + name + "说明");
             helpButtons[index] = info;
             if (Build.VERSION.SDK_INT >= 34) {
@@ -1132,32 +1890,40 @@ public final class MainActivity extends Activity {
             info.setOnClickListener(v -> showNote(index, capturePosition(), 0));
             LinearLayout heading = horizontal();
             heading.setBaselineAligned(false);
-            heading.setGravity(Gravity.TOP | Gravity.START);
+            heading.setGravity(Gravity.CENTER_VERTICAL);
             heading.addView(label, new LinearLayout.LayoutParams(WRAP, WRAP));
             heading.addView(info, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
+            // Keep the aligned value column on Fold. Allow rows to grow vertically on
+            // narrower screens and with enlarged text, including when the IME is open.
             LinearLayout row = new LinearLayout(MainActivity.this) {
                 @Override protected void onMeasure(int widthSpec, int heightSpec) {
                     int available = MeasureSpec.getSize(widthSpec);
-                    int labelLimit = Math.max(0, available - dp(48));
+                    int labelLimit = Math.max(1, available - dp(48));
                     if (label.getMaxWidth() != labelLimit) label.setMaxWidth(labelLimit);
                     value.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST),
                             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-                    int titleWidth = (int)Math.ceil(label.getPaint().measureText(name)) + dp(48);
-                    boolean stacked = titleWidth + value.getMeasuredWidth() + dp(4) > available;
+                    boolean stacked = Math.ceil(label.getPaint().measureText(name)) + dp(48)
+                            + value.getMeasuredWidth() > available;
                     int direction = stacked ? VERTICAL : HORIZONTAL;
                     if (getOrientation() != direction) {
                         setOrientation(direction);
                         heading.setLayoutParams(new LayoutParams(stacked ? MATCH : 0, WRAP, stacked ? 0 : 1));
+                        LayoutParams params = new LayoutParams(WRAP, WRAP);
+                        params.gravity = stacked ? Gravity.END : Gravity.CENTER_VERTICAL;
+                        params.bottomMargin = stacked ? dp(5) : 0;
+                        value.setLayoutParams(params);
                     }
                     super.onMeasure(widthSpec, heightSpec);
                 }
             };
+            rows[index] = row;
             row.setBaselineAligned(false);
-            row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            row.setMinimumHeight(dp(wide ? 57 : 48));
+            row.setGravity(Gravity.CENTER_VERTICAL);
             row.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1));
             row.addView(value, new LinearLayout.LayoutParams(WRAP, WRAP));
-            add(fields, row, 6);
+            add(group, row, 0);
             colorUpdates.add(() -> {
                 label.setTextColor(palette.text);
                 applyTone(info, Tone.PLAIN);
@@ -1204,7 +1970,7 @@ public final class MainActivity extends Activity {
 
         private void updateColors() {
             for (Runnable update : colorUpdates) update.run();
-            if (dialog != null && dialog.isShowing()) tintSettingsDialog(dialog, scroll);
+            pageBackground.setColor(palette.background);
         }
 
         private void tintSettingsDialog(AlertDialog window, View customContent) {
@@ -1225,24 +1991,21 @@ public final class MainActivity extends Activity {
 
         private void save() {
             for (int i = 0; i < inputs.length; i++) {
-                boolean reconnect = i == inputs.length - 1;
                 try {
                     int value = Integer.parseInt(inputs[i].getText().toString().trim());
-                    if (value < minimum[i] || value > maximum[i]
-                            || (reconnect && value != 1 && value != 3 && value != original.reconnectMinutes)) {
+                    if (value < minimum[i] || value > maximum[i]) {
                         throw new NumberFormatException();
                     }
                     values[i] = value;
                 } catch (NumberFormatException error) {
                     inputs[i].requestFocus();
-                    inputs[i].setError(reconnect ? "请输入 1 或 3 分钟"
-                            : "请输入 " + minimum[i] + "–" + maximum[i] + " 之间的整数");
+                    inputs[i].setError("请输入 " + minimum[i] + "–" + maximum[i] + " 之间的整数");
                     return;
                 }
             }
             try {
                 store.setSettings(new NapSettings(wake, values[0], values[1], values[2],
-                        values[3], values[4], values[5]));
+                        values[3], values[4], reconnect, regularEnabled, regularStart));
                 PlaybackService.settingsChanged(MainActivity.this);
                 dialog.dismiss();
                 render();

@@ -75,6 +75,13 @@ final class LibraryStore {
             Book source = findBook(entry.bookId);
             return source != null && entry.startMs >= 0 && entry.startMs < source.durationMs;
         }
+
+        long nextChapterStartMs() {
+            if (book == null || resumeMs >= positionMs || positionMs >= book.durationMs) return -1;
+            Location actual = book.locate(positionMs);
+            return actual.offsetMs == 0 && book.locate(resumeMs).index == actual.index - 1
+                    ? positionMs : -1;
+        }
     }
 
     private LibraryStore(Context context) {
@@ -195,7 +202,9 @@ final class LibraryStore {
         return new JSONObject().put("wakeMinutes", settings.wakeMinutes).put("delayMinutes", settings.delayMinutes)
                 .put("playPercent", settings.playPercent).put("maxPlayMinutes", settings.maxPlayMinutes)
                 .put("replayPercent", settings.replayPercent).put("awakeMinutes", settings.awakeMinutes)
-                .put("reconnectMinutes", settings.reconnectMinutes);
+                .put("reconnectMinutes", settings.reconnectMinutes)
+                .put("regularWindowEnabled", settings.regularWindowEnabled)
+                .put("regularStartMinutes", settings.regularStartMinutes);
     }
 
     private static JSONObject encodeBook(Book book) throws JSONException {
@@ -247,7 +256,9 @@ final class LibraryStore {
         if (fields != null) {
             settings = new NapSettings(fields.getInt("wakeMinutes"), fields.getInt("delayMinutes"),
                     fields.getInt("playPercent"), fields.getInt("maxPlayMinutes"), fields.getInt("replayPercent"),
-                    fields.getInt("awakeMinutes"), fields.getInt("reconnectMinutes"));
+                    fields.getInt("awakeMinutes"), fields.getInt("reconnectMinutes"),
+                    fields.has("regularWindowEnabled") ? fields.getBoolean("regularWindowEnabled") : true,
+                    fields.has("regularStartMinutes") ? fields.getInt("regularStartMinutes") : NapSettings.DEFAULT_REGULAR_START);
         }
         long actual = json.optLong("positionMs");
         long resume = json.optLong("resumeMs", actual);

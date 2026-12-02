@@ -63,16 +63,26 @@ public final class PlaybackService extends Service {
         final String id = UUID.randomUUID().toString();
         final String bookId;
         final String historyId;
+        final long startMs;
+        final boolean fromNextChapter;
 
-        final NapPlan plan;
-        final long deadline;
+        NapPlan plan;
+        long deadline;
 
-        StartRequest(String bookId, String historyId, NapPlan plan) {
+        StartRequest(String bookId, String historyId, long startMs, boolean fromNextChapter, NapPlan plan) {
             this.plan = plan;
-            deadline = SystemClock.elapsedRealtime() + plan.stopAtMs - plan.startAtMs;
+            deadline = deadlineFor(plan);
+            this.startMs = startMs;
+            this.fromNextChapter = fromNextChapter;
             this.bookId = bookId;
             this.historyId = historyId;
         }
+    }
+
+    private static long deadlineFor(NapPlan plan) {
+        return plan.hasDeadline()
+                ? SystemClock.elapsedRealtime() + Math.max(0, plan.stopAtMs - System.currentTimeMillis())
+                : InterruptionGate.NO_DEADLINE;
     }
 
     static final class Snapshot {
@@ -104,10 +114,13 @@ public final class PlaybackService extends Service {
             boolean playing = service.started;
             return new Snapshot(library, playing, !playing, service.gate.interrupted(),
                     service.gate.waitingForHeadphones(), service.positionMs,
-                    playing ? Math.max(0, service.deadline - SystemClock.elapsedRealtime()) : 0,
+                    service.plan.hasDeadline() ? Math.max(0, service.deadline - SystemClock.elapsedRealtime()) : 0,
                     lastError, service.plan);
         }
-        return new Snapshot(library, false, pending != null, false, false, library.positionMs, 0, lastError,
+        long position = pending == null ? library.positionMs : pending.startMs;
+        long remaining = pending != null && pending.plan.hasDeadline()
+                ? Math.max(0, pending.deadline - SystemClock.elapsedRealtime()) : 0;
+        return new Snapshot(library, false, pending != null, false, false, position, remaining, lastError,
                 pending == null ? new NapPlan(library.settings, System.currentTimeMillis(), ZoneId.systemDefault()) : pending.plan);
     }
 
@@ -120,18 +133,95 @@ public final class PlaybackService extends Service {
     }
 
     static void start(Context context) {
-        requestStart(context, null);
+        requestStart(context, null, null, null, null);
+    }
+
+    static void start(Context context, NapPlan plan) {
+        requestStart(context, null, null, null, plan);
+    }
+
+    static void startAt(Context context, NapPlan plan, long startMs) {
+        Book current = LibraryStore.get(context).snapshot().book;
+        if (current != null) startAt(context, current.id, plan, startMs);
+    }
+
+    static void startAt(Context context, String bookId, NapPlan plan, long startMs) {
+        requestStart(context, null, bookId, startMs, plan);
     }
 
     static void replay(Context context, HistoryEntry record) {
-        if (record != null) requestStart(context, record);
+        if (record != null) requestStart(context, record.id, null, null, null);
+    }
+
+    static void replay(Context context, String historyId, NapPlan plan) {
+        if (historyId != null) requestStart(context, historyId, null, null, plan);
+    }
+
+    /** Explicit user action. A recommendation or a clock tick must never enter here. */
+    static WakeAlarm.Status switchToNormal(Context context) {
+        return switchPlayback(context, null);
+    }
+
+    static WakeAlarm.Status switchToBedtime(Context context, NapPlan bedtime) {
+        if (!bedtime.isBedtime()) throw new IllegalArgumentException("需要睡前停播选择");
+        return switchPlayback(context, bedtime);
+    }
+
+    private static WakeAlarm.Status switchPlayback(Context context, NapPlan bedtime) {
+        PlaybackService service = active;
+        boolean running = service != null && service.sessionId != null;
+        if (!running && pending == null) {
+            WakeAlarm.Status cancelled = null;
+            if (bedtime == null) {
+                cancelled = WakeAlarm.cancelPlaybackAlarm(context, null);
+            } else {
+                LibraryStore.State state = LibraryStore.get(context).snapshot();
+                if (state.book != null) {
+                    for (HistoryEntry entry : state.history) {
+                        if (state.book.id.equals(entry.bookId)) {
+                            cancelled = WakeAlarm.cancelWaitingListeningAlarm(context, entry.id);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (cancelled != null) publish();
+            return cancelled;
+        }
+
+        NapPlan previous = running ? service.plan : pending.plan;
+        if (bedtime == null && previous.isNormal()) return null;
+        String sessionId = running ? service.sessionId : pending.id;
+        WakeAlarm.Status cancelled = previous.hasWakeAlarm() ? WakeAlarm.cancelPlaybackAlarm(context, sessionId) : null;
+        NapPlan next = bedtime == null ? NapPlan.normal(previous.settings, previous.startAtMs) : bedtime;
+        long now = SystemClock.elapsedRealtime();
+        if (running) {
+            if (service.gate.status(now) == InterruptionGate.Status.STOP) {
+                service.stopAtDeadline();
+            } else {
+                service.plan = next;
+                service.deadline = deadlineFor(next);
+                service.gate.setPlaybackDeadline(service.deadline);
+                // The player, chapter, route and any independent call/reconnect hold remain active.
+                service.applyInterruption();
+            }
+        } else {
+            if (now >= pending.deadline) {
+                pending = null;
+            } else {
+                pending.plan = next;
+                pending.deadline = deadlineFor(next);
+            }
+            publish();
+        }
+        return cancelled;
     }
 
     static void pause(Context context) {
         if (active != null && active.sessionId != null) {
             active.finish(active.currentPosition(), null, true);
         } else if (pending != null) {
-            WakeAlarm.schedule(context, pending.id, pending.plan.alarmAtMs);
+            if (pending.plan.hasWakeAlarm()) WakeAlarm.schedule(context, pending.id, pending.plan.alarmAtMs);
             pending = null;
             publish();
         }
@@ -156,30 +246,60 @@ public final class PlaybackService extends Service {
         publish();
     }
 
-    private static void requestStart(Context context, HistoryEntry record) {
+    private static void requestStart(Context context, String historyId, String expectedBookId,
+                                     Long explicitStartMs, NapPlan requestedPlan) {
         if (pending != null || (active != null && active.sessionId != null)) return;
         LibraryStore.State library = LibraryStore.get(context).snapshot();
         if (library.book == null) return;
-        if (record != null && !library.canReplay(record)) {
-            lastError = "这条记录对应的音频已不可用。";
+        HistoryEntry record = null;
+        if (historyId != null) {
+            for (HistoryEntry item : library.history) {
+                if (historyId.equals(item.id)) {
+                    record = item;
+                    break;
+                }
+            }
+            if (record == null || !library.canReplay(record)) {
+                lastError = "这条记录对应的音频已不可用。";
+                publish();
+                return;
+            }
+        }
+        long now = System.currentTimeMillis();
+        NapPlan plan = requestedPlan == null ? new NapPlan(library.settings, now, ZoneId.systemDefault()) : requestedPlan;
+        if (plan.hasDeadline() && (plan.playMinutes == 0 || plan.stopAtMs <= now)) {
+            lastError = !plan.hasWakeAlarm() ? "所选睡前停播时间已过，请重新开始。"
+                    : plan.alarmAtMs <= now ? "起床提醒时间已过，请选择新的时间。"
+                    : "可播放时间不足一分钟，可单独设置本次闹钟。";
             publish();
             return;
         }
-        NapPlan plan = new NapPlan(library.settings, System.currentTimeMillis(), ZoneId.systemDefault());
-        if (plan.playMinutes == 0 || (record == null && library.resumeMs >= library.book.durationMs)) {
-            if (plan.alarmAtMs <= plan.startAtMs) lastError = "起床响铃时间已过，请选择新的时间。";
-            else if (plan.playMinutes == 0) lastError = "可播放时间不足一分钟，可单独设置本次闹钟。";
-            else lastError = "已听至书末，可从收听记录选择起点重听。";
+        long startMs = record == null ? library.resumeMs : record.startMs;
+        if (explicitStartMs != null) {
+            if (!library.book.id.equals(expectedBookId) || explicitStartMs < 0
+                    || explicitStartMs != library.nextChapterStartMs()) {
+                lastError = "这本书当前没有可从头播放的下一集。";
+                publish();
+                return;
+            }
+            startMs = explicitStartMs;
+        }
+        if (record == null && startMs >= library.book.durationMs) {
+            lastError = "已听至书末，可从收听记录选择起点重听。";
             publish();
             return;
         }
+
         lastError = null;
-        pending = new StartRequest(record == null ? library.book.id : record.bookId,
-                record == null ? null : record.id, plan);
-        WakeAlarm.plan(context, pending.id, plan.alarmAtMs);
-        // System alarm delivery survives ordinary process reclamation. A later finish
-        // reuses the same OS alarm, including after manual stop or audio interruption.
-        if (WakeAlarm.hasPermission(context)) WakeAlarm.schedule(context, pending.id, plan.alarmAtMs);
+        pending = new StartRequest(record == null ? library.book.id : record.bookId, historyId, startMs,
+                explicitStartMs != null, plan);
+        if (!plan.hasWakeAlarm()) {
+            WakeAlarm.playbackWithoutAlarmStarted(context);
+        } else {
+            WakeAlarm.planForPlayback(context, pending.id, plan.alarmAtMs);
+            // System delivery survives ordinary process reclamation; finishing reuses the same alarm.
+            if (WakeAlarm.hasPermission(context)) WakeAlarm.schedule(context, pending.id, plan.alarmAtMs);
+        }
         Intent intent = new Intent(context, PlaybackService.class)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_REQUEST_ID, pending.id);
@@ -188,7 +308,7 @@ public final class PlaybackService extends Service {
             // On Android 17 that also gives the service while-in-use capability.
             context.startForegroundService(intent);
         } catch (RuntimeException error) {
-            WakeAlarm.schedule(context, pending.id, plan.alarmAtMs);
+            if (plan.hasWakeAlarm()) WakeAlarm.schedule(context, pending.id, plan.alarmAtMs);
             pending = null;
             lastError = "无法开始后台播放，请打开应用后重试。";
             Log.w(TAG, "Foreground playback could not be started", error);
@@ -356,12 +476,17 @@ public final class PlaybackService extends Service {
 
     private void openSession(StartRequest request) {
         LibraryStore.State state = store.snapshot();
+        if (request.fromNextChapter && (state.book == null || !request.bookId.equals(state.book.id)
+                || request.startMs != state.nextChapterStartMs())) {
+            finish(0, "书籍或续听位置已改变，请重新选择下一集。", true);
+            return;
+        }
         Book selected = state.findBook(request.bookId);
         if (selected == null || selected.chapters.isEmpty()) {
             finish(0, "找不到这本书的音频。", true);
             return;
         }
-        long start = state.resumeMs;
+        long start = request.startMs;
         if (request.historyId != null) {
             HistoryEntry target = null;
             for (HistoryEntry item : state.history) {
@@ -374,7 +499,6 @@ public final class PlaybackService extends Service {
                 finish(0, "找不到这条记录的播放位置。", true);
                 return;
             }
-            start = target.startMs;
         }
         if (start >= selected.durationMs || SystemClock.elapsedRealtime() >= deadline) {
             finish(start, "已到书末或原计划停播时间。", true);
@@ -394,12 +518,14 @@ public final class PlaybackService extends Service {
         startMs = positionMs = lastSavedMs = start;
         startedAtMs = plan.startAtMs;
         lastMetadataIndex = -1;
-        // Preparation and chapter switches share the original monotonic stop time.
-        handler.postDelayed(deadlineTask, Math.max(0, deadline - SystemClock.elapsedRealtime()));
+        Location location = selected.locate(start);
+        // Registering audio events can publish immediately, including when replaying a
+        // different book in an existing service. Set the chapter before that first update.
+        chapterIndex = location.index;
+        chapterStartMs = start - location.offsetMs;
         registerAudioEvents();
         if (sessionId == null) return;
-        Location location = selected.locate(start);
-        prepareChapter(location.index, location.offsetMs, start - location.offsetMs);
+        prepareChapter(location.index, location.offsetMs, chapterStartMs);
     }
 
     private boolean requestFocus() {
@@ -500,7 +626,7 @@ public final class PlaybackService extends Service {
         }
         // When plugged in during a call, the media route cannot be checked until the
         // call releases it. A timely physical reconnection fulfills that deadline.
-        confirmRouteBy = gate.focusLost ? deadline : gate.nextDeadline();
+        confirmRouteBy = gate.focusLost ? InterruptionGate.NO_DEADLINE : gate.headphoneDeadline();
         headphone = device;
         checkingRoute = true;
         gate.headphoneReturned(now);
@@ -541,12 +667,13 @@ public final class PlaybackService extends Service {
             stopAtDeadline();
             return;
         }
-        handler.removeCallbacks(deadlineTask);
-        handler.postDelayed(deadlineTask, gate.nextDeadline() - now);
+        armDeadline(now);
         if (decision == InterruptionGate.Status.WAITING) {
-            // MediaPlayer gives up its wake lock while paused. Keep the CPU awake until
-            // the original stop time or the headphone deadline, including on a locked phone.
-            interruptionWakeLock.acquire(gate.nextDeadline() - now + 2_000);
+            long until = gate.nextDeadline();
+            // A finite reconnect or sleep deadline must fire while locked. An ordinary
+            // session waiting only for a phone call does not need an indefinite wake lock.
+            if (until != InterruptionGate.NO_DEADLINE) interruptionWakeLock.acquire(until - now + 2_000);
+            else releaseInterruptionWakeLock();
             if (chapterPlaying) {
                 try {
                     player.pause();
@@ -555,7 +682,7 @@ public final class PlaybackService extends Service {
                     chapterPlaying = false;
                     if (headphone != null) {
                         checkingRoute = true;
-                        if (gate.focusLost) confirmRouteBy = deadline;
+                        if (gate.focusLost) confirmRouteBy = InterruptionGate.NO_DEADLINE;
                     }
                     handler.removeCallbacks(routeTimeout);
                     handler.removeCallbacks(retryRoute);
@@ -604,8 +731,8 @@ public final class PlaybackService extends Service {
             // headset is disconnecting. Verify the new stream before unmuting it.
             checkingRoute = true;
             seekingAfterRoute = false;
-            confirmRouteBy = gate.focusLost ? deadline : Math.min(deadline,
-                    SystemClock.elapsedRealtime() + gate.reconnectWindow);
+            confirmRouteBy = gate.focusLost ? InterruptionGate.NO_DEADLINE
+                    : SystemClock.elapsedRealtime() + gate.reconnectWindow;
         }
         chapterIndex = index;
         chapterStartMs = base;
@@ -685,7 +812,9 @@ public final class PlaybackService extends Service {
                 }
                 source.setVolume(0f, 0f);
                 handler.removeCallbacks(routeTimeout);
-                handler.postDelayed(routeTimeout, Math.max(0, confirmRouteBy - SystemClock.elapsedRealtime()));
+                long now = SystemClock.elapsedRealtime();
+                if (confirmRouteBy == InterruptionGate.NO_DEADLINE) confirmRouteBy = now + gate.reconnectWindow;
+                handler.postDelayed(routeTimeout, Math.max(0, confirmRouteBy - now));
             } else {
                 source.setVolume(1f, 1f);
             }
@@ -720,6 +849,11 @@ public final class PlaybackService extends Service {
         }
         long boundary = chapterStartMs + book.chapters.get(chapterIndex).durationMs;
         positionMs = boundary;
+        if (plan.endsAtChapter()) {
+            // This callback is from the actually played chapter, including a history/next-chapter start.
+            finish(boundary, null, true, true);
+            return;
+        }
         if (SystemClock.elapsedRealtime() >= deadline) {
             stopAtDeadline();
             return;
@@ -762,21 +896,31 @@ public final class PlaybackService extends Service {
         if (started) handler.postDelayed(tickTask, PROGRESS_INTERVAL_MS);
     }
 
+    private void armDeadline(long now) {
+        handler.removeCallbacks(deadlineTask);
+        long target = gate.nextDeadline();
+        if (target != InterruptionGate.NO_DEADLINE) handler.postDelayed(deadlineTask, Math.max(0, target - now));
+    }
+
     private void stopAtDeadline() {
         if (sessionId == null) return;
         long now = SystemClock.elapsedRealtime();
-        long left = gate.nextDeadline() - now;
-        if (left > 0) handler.postDelayed(deadlineTask, left);
-        else finish(currentPosition(), null, true, now >= deadline && chapterPlaying && !checkingRoute && !gate.interrupted());
+        if (now < gate.nextDeadline()) {
+            // A queued sleep callback may arrive after this session switched to ordinary playback.
+            armDeadline(now);
+            return;
+        }
+        finish(currentPosition(), null, true, plan.hasDeadline() && now >= deadline
+                && chapterPlaying && !checkingRoute && !gate.interrupted());
     }
 
-    private void checkpoint(boolean force, boolean normal) {
+    private void checkpoint(boolean force, boolean reachedTarget) {
         if (!started
                 || (!force && positionMs - lastSavedMs < SAVE_INTERVAL_MS)) return;
         try {
             store.saveProgress(new HistoryEntry(sessionId, book, startedAtMs,
                     Math.max(startedAtMs, System.currentTimeMillis()), startMs, positionMs,
-                    plan.nextPosition(startMs, positionMs, normal)));
+                    plan.nextPosition(startMs, positionMs, reachedTarget), reachedTarget && plan.endsAtChapter()));
             lastSavedMs = positionMs;
         } catch (IOException | RuntimeException error) {
             if (force) {
@@ -790,7 +934,7 @@ public final class PlaybackService extends Service {
         finish(stoppedAt, error, requestStop, false);
     }
 
-    private void finish(long stoppedAt, String error, boolean requestStop, boolean normal) {
+    private void finish(long stoppedAt, String error, boolean requestStop, boolean reachedTarget) {
         // Pause/release before writing so the persisted position is the stop point.
         // Keep the CPU awake for the final write after MediaPlayer releases its lock.
         if (started) prepareWakeLock.acquire(5_000);
@@ -808,8 +952,8 @@ public final class PlaybackService extends Service {
         handler.removeCallbacks(prepareTimeout);
         if (book != null) positionMs = Math.max(0, Math.min(book.durationMs, stoppedAt));
         if (error != null) lastError = error;
-        checkpoint(true, normal);
-        if (sessionId != null) WakeAlarm.schedule(this, sessionId, plan.alarmAtMs);
+        checkpoint(true, reachedTarget);
+        if (sessionId != null && plan.hasWakeAlarm()) WakeAlarm.schedule(this, sessionId, plan.alarmAtMs);
         releasePrepareWakeLock();
         releaseInterruptionWakeLock();
 
@@ -917,7 +1061,8 @@ public final class PlaybackService extends Service {
         if (!chapterPlaying) controls.addCustomAction(ACTION_PAUSE, "结束收听", android.R.drawable.ic_media_pause);
         mediaSession.setPlaybackState(controls.build());
         if (updateNotification && foreground) {
-            String detail = gate.interrupted() ? (started ? "音频暂时中断，计时继续" : "等待音频恢复…") : chapter.title;
+            String detail = chapter.title;
+            if (gate.interrupted()) detail = plan.hasDeadline() && started ? "音频暂时中断，计时继续" : "等待音频恢复…";
             notificationManager.notify(NOTIFICATION_ID, notification(detail));
         }
     }

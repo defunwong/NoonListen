@@ -68,7 +68,19 @@ final class HistoryEntry {
     final int startChapter, endChapter;
 
     HistoryEntry(String id, Book book, long startedAtMs, long endedAtMs, long startMs, long endMs, long resumeMs) {
-        this(id, book, startedAtMs, endedAtMs, book.locate(startMs), book.locate(endMs), resumeMs);
+        this(id, book, startedAtMs, endedAtMs, startMs, endMs, resumeMs, false);
+    }
+
+    HistoryEntry(String id, Book book, long startedAtMs, long endedAtMs, long startMs,
+                 long endMs, long resumeMs, boolean completedChapter) {
+        this(id, book, startedAtMs, endedAtMs, book.locate(startMs),
+                completedChapter ? chapterEnd(book, endMs) : book.locate(endMs), resumeMs);
+    }
+
+    private static Location chapterEnd(Book book, long endMs) {
+        // At a shared boundary, record the end of the chapter that actually played.
+        int index = book.locate(endMs - 1).index;
+        return new Location(index, endMs - book.positionOf(index, 0));
     }
 
     private HistoryEntry(String id, Book book, long startedAtMs, long endedAtMs,
