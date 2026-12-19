@@ -24,7 +24,8 @@ import android.util.Log;
 public final class WakeAlarmService extends Service {
     static final String FIRE = "com.ponyvoyage.noonlisten.ALARM_FIRE";
     private static final String STOP = "com.ponyvoyage.noonlisten.ALARM_STOP";
-    static final String CHANNEL = "wake_vibration";
+    static final String CHANNEL = "wake_vibration_screen";
+    private static final String PREVIOUS_CHANNEL = "wake_vibration";
     private static final String LEGACY_CHANNEL = "wake_alarm";
     private static final String GROUP = "noonlisten_silent_wake";
     private static final String TAG = "NoonWakeAlarm";
@@ -34,7 +35,22 @@ public final class WakeAlarmService extends Service {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable timeout = () -> stopReminder("timeout");
+    private static WakeAlarmService instance;
+    private static boolean stoppedByUser;
     private Vibrator vibrator;
+
+    static boolean stopCurrent(long at) {
+        if (instance == null || !isRinging(at)) return false;
+        stoppedByUser = true;
+        instance.stopReminder("user");
+        return true;
+    }
+
+    static boolean takeStopFeedback() {
+        boolean pending = stoppedByUser;
+        stoppedByUser = false;
+        return pending;
+    }
     private PowerManager.WakeLock wakeLock;
     private String channelId;
     private boolean foreground;
@@ -46,12 +62,13 @@ public final class WakeAlarmService extends Service {
     static NotificationChannel notificationChannel(NotificationManager manager) {
         NotificationChannel current = manager.getNotificationChannel(CHANNEL);
         if (current != null) return current;
-        NotificationChannel legacy = manager.getNotificationChannel(LEGACY_CHANNEL);
+        NotificationChannel legacy = manager.getNotificationChannel(PREVIOUS_CHANNEL);
+        if (legacy == null) legacy = manager.getNotificationChannel(LEGACY_CHANNEL);
         if (legacy != null && legacy.getImportance() == NotificationManager.IMPORTANCE_NONE) {
             // Keep the actual user-blocked channel until they enable it in Settings.
             return legacy;
         }
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "起床振动提醒", NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "起床振动提醒", NotificationManager.IMPORTANCE_HIGH);
         channel.setSound(null, null);
         channel.enableVibration(false);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -63,6 +80,7 @@ public final class WakeAlarmService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        instance = this;
         channelId = notificationChannel(getSystemService(NotificationManager.class)).getId();
         PowerManager power = getSystemService(PowerManager.class);
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NoonListen:WakeVibration");
@@ -76,16 +94,15 @@ public final class WakeAlarmService extends Service {
             catch (NumberFormatException ignored) {}
         }
         if (intent != null && STOP.equals(intent.getAction())) {
-            if (activeAt == at && at != 0) stopReminder("notification");
-            else if (activeAt == 0) stopSelf(startId);
+            if (!stopCurrent(at) && activeAt == 0) stopSelf(startId);
             return START_NOT_STICKY;
         }
         boolean due = intent != null && FIRE.equals(intent.getAction()) && WakeAlarm.due(this, at);
         if (activeAt != 0 && (activeAt == at || !due)) return START_NOT_STICKY;
         try {
             // A cancelled AlarmManager delivery can already be queued as a foreground-service start.
-            promote(notification(at, null));
             if (!due) {
+                promote(notification(at, null, false));
                 stopSelf(startId);
                 return START_NOT_STICKY;
             }
@@ -102,6 +119,7 @@ public final class WakeAlarmService extends Service {
             activeAt = at;
             WakeAlarm.transition(this, at, "scheduled", "ringing", null);
             handler.postDelayed(timeout, MAX_VIBRATION_MS);
+            promote(notification(at, null, true));
             Log.i(TAG, "Alarm vibration requested, target=" + at);
         } catch (RuntimeException error) {
             Log.w(TAG, "Could not start alarm vibration, target=" + at, error);
@@ -138,7 +156,7 @@ public final class WakeAlarmService extends Service {
         foreground = true;
     }
 
-    private Notification notification(long at, String failure) {
+    private Notification notification(long at, String failure, boolean present) {
         Intent show = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent launch = PendingIntent.getActivity(this, 0, show, PendingIntent.FLAG_IMMUTABLE);
@@ -146,10 +164,14 @@ public final class WakeAlarmService extends Service {
                 .setSmallIcon(R.drawable.ic_alarm_notification)
                 .setContentTitle("到起床时间了")
                 .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setLocalOnly(true).setOnlyAlertOnce(true).setContentIntent(launch)
-                // A silent group child stays silent even if the user subsequently picks a sound
-                // on the channel. No summary notification is posted for this private group.
-                .setGroup(GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY);
+                .setLocalOnly(true).setOnlyAlertOnce(true).setContentIntent(launch);
+        NotificationChannel channel = getSystemService(NotificationManager.class).getNotificationChannel(channelId);
+        boolean channelIsSilent = channel != null && channel.getSound() == null && !channel.shouldVibrate();
+        if (!channelIsSilent || !present) {
+            // A group child stays silent even if the channel was customized to make sound.
+            // Android also suppresses full-screen launch for this grouping, so retain the action.
+            notice.setGroup(GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY);
+        }
         if (Build.VERSION.SDK_INT >= 31) notice.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         if (failure != null) {
             return notice.setContentText(failure).setAutoCancel(true).setTimeoutAfter(MAX_VIBRATION_MS).build();
@@ -157,6 +179,12 @@ public final class WakeAlarmService extends Service {
         Intent stop = new Intent(this, WakeAlarmService.class).setAction(STOP)
                 .setData(Uri.parse("noonlisten://alarm/" + at));
         PendingIntent dismiss = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE);
+        if (present) {
+            PendingIntent screen = PendingIntent.getActivity(this, 0, WakeStopActivity.intent(this, at),
+                    PendingIntent.FLAG_IMMUTABLE);
+            notice.setContentIntent(screen);
+            if (channelIsSilent) notice.setFullScreenIntent(screen, true).setOnlyAlertOnce(false);
+        }
         return notice.setContentText("到点振动，点下方按钮停止").setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "停止振动", dismiss).build()).build();
     }
@@ -166,14 +194,12 @@ public final class WakeAlarmService extends Service {
         WakeAlarm.transition(this, at, "ringing", "failed", reason);
         endVibration("unavailable");
         // Leave a silent, dismissible visual reminder when the handset cannot vibrate.
-        if (foreground) {
-            try {
-                promote(notification(at, reason));
-                stopForeground(STOP_FOREGROUND_DETACH);
-                foreground = false;
-            } catch (RuntimeException error) {
-                Log.w(TAG, "Could not retain the silent failure notice", error);
-            }
+        try {
+            promote(notification(at, reason, false));
+            stopForeground(STOP_FOREGROUND_DETACH);
+            foreground = false;
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Could not retain the silent failure notice", error);
         }
         Log.w(TAG, "Alarm vibration unavailable, target=" + at + ", " + reason);
         stopSelf();
@@ -205,6 +231,7 @@ public final class WakeAlarmService extends Service {
     @Override public void onDestroy() {
         endVibration("service stopped");
         if (foreground) stopForeground(STOP_FOREGROUND_REMOVE);
+        if (instance == this) instance = null;
         super.onDestroy();
     }
 }

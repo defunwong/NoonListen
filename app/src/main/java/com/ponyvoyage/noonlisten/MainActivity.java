@@ -94,9 +94,36 @@ public final class MainActivity extends Activity {
     private ProgressBar phaseBar;
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA);
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
+    private long shownWakeAt;
+    @Override protected void onPostResume() {
+        super.onPostResume();
+        showWakeScreen();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) showWakeScreen();
+    }
+
+    private void showWakeScreen() {
+        if (!hasWindowFocus() || isFinishing()) return;
+        long at = WakeAlarmService.ringingAt();
+        if (at > 0 && at != shownWakeAt) {
+            shownWakeAt = at;
+            startActivity(WakeStopActivity.intent(this, at));
+        } else if (at == 0) {
+            shownWakeAt = 0;
+            if (WakeAlarmService.takeStopFeedback()) {
+                if (showingHistory) showHistory(false);
+                showMessage("振动已停止");
+            }
+        }
+    }
+
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
             render();
+            showWakeScreen();
             clockHandler.postDelayed(this, 1000);
         }
     };
@@ -1305,13 +1332,38 @@ public final class MainActivity extends Activity {
             TextView title = text("午睡设置", wide ? 31 : 27, palette.text, true);
             if (!wide) title.setIncludeFontPadding(false);
             heading(title);
-            add(fields, title, 0);
+            String installedVersion = installedVersionName();
+            TextView version = text(getString(R.string.settings_version, installedVersion),
+                    14, palette.muted, false);
+            version.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            version.setFontFeatureSettings("tnum");
+            version.setIncludeFontPadding(false);
+            version.setPadding(dp(9), dp(4), dp(9), dp(4));
+            LinearLayout titleRow = horizontal();
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            int available = dp(getResources().getConfiguration().screenWidthDp) - 2 * margin;
+            boolean compact = title.getPaint().measureText(title.getText().toString())
+                    + version.getPaint().measureText(version.getText().toString()) + dp(30) > available;
+            if (compact) {
+                titleRow.setOrientation(LinearLayout.VERTICAL);
+                titleRow.addView(title, MATCH, WRAP);
+                LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(WRAP, WRAP);
+                label.gravity = Gravity.END;
+                label.topMargin = dp(4);
+                titleRow.addView(version, label);
+            } else {
+                titleRow.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+                titleRow.addView(version, WRAP, WRAP);
+            }
+            add(fields, titleRow, 0);
             TextView hint = text("播放设置下次收听生效，配色立即生效。", 14, palette.muted, false);
             if (!wide) hint.setIncludeFontPadding(false);
             add(fields, hint, wide ? 6 : 2);
             colorUpdates.add(() -> {
                 title.setTextColor(palette.text);
                 hint.setTextColor(palette.muted);
+                version.setTextColor(palette.muted);
+                version.setBackground(shape(palette.raised, 8));
             });
 
             LinearLayout groups = wide ? horizontal() : vertical();
@@ -2222,6 +2274,14 @@ public final class MainActivity extends Activity {
         shape.setColor(color);
         shape.setCornerRadius(dp(radiusDp));
         return shape;
+    }
+
+    private String installedVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
+            return "";
+        }
     }
 
     private TextView text(String value, int size, int color, boolean medium) {

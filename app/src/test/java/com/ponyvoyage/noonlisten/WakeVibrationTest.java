@@ -97,6 +97,43 @@ public class WakeVibrationTest {
         assertNoAudio();
     }
 
+    @Test public void closingTheAlarmOnlyStopsTheActiveReminder() {
+        Intent current = scheduleAndGetDelivery();
+        // The test delivers the intent itself, so remove the dispatched entry from the shadow queue.
+        alarms.cancel(shadowOf(alarms).peekNextScheduledAlarm().operation);
+        long later = target + 600_000;
+        WakeAlarm.planForPlayback(context, "later", later);
+        assertEquals("scheduled", WakeAlarm.schedule(context, "later", later).state);
+        WakeAlarmService service = deliver(current);
+        assertActive();
+        Notification notice = shadowOf(service).getLastForegroundNotification();
+        assertNotNull(notice.fullScreenIntent);
+        assertEquals(WakeStopActivity.class.getName(),
+                shadowOf(notice.fullScreenIntent).getSavedIntent().getComponent().getClassName());
+        assertFalse(WakeAlarmService.stopCurrent(later));
+        assertTrue(motor.isVibrating());
+
+        try (ActivityController<WakeStopActivity> screen = Robolectric.buildActivity(
+                WakeStopActivity.class, WakeStopActivity.intent(context, target)).setup()) {
+            NapSettingsScreenTest.button(screen.get().getWindow().getDecorView(), "停止振动").performClick();
+            assertTrue(screen.get().isFinishing());
+        }
+        assertFalse(motor.isVibrating());
+        assertEquals(later, alarms.getNextAlarmClock().getTriggerTime());
+        assertTrue(WakeAlarmService.takeStopFeedback());
+        assertFalse(WakeAlarmService.takeStopFeedback());
+        service.onStartCommand(current, 0, 2);
+        assertFalse(motor.isVibrating());
+        assertNoAudio();
+    }
+
+    @Test public void staleAlarmScreenClosesWithoutDisplayingAStopAction() {
+        try (ActivityController<WakeStopActivity> screen = Robolectric.buildActivity(
+                WakeStopActivity.class, WakeStopActivity.intent(context, target)).setup()) {
+            assertTrue(screen.get().isFinishing());
+        }
+    }
+
     @Test public void upgradedAudibleChannelCannotSoundAndLockScreenStopCancelsTheMotor() {
         NotificationManager notices = context.getSystemService(NotificationManager.class);
         NotificationChannel legacy = new NotificationChannel("wake_alarm", "起床闹钟", NotificationManager.IMPORTANCE_HIGH);
@@ -115,15 +152,15 @@ public class WakeVibrationTest {
         Notification notice = shadowOf(service).getLastForegroundNotification();
         assertNotEquals("wake_alarm", notice.getChannelId());
         NotificationChannel channel = notices.getNotificationChannel(notice.getChannelId());
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.getImportance());
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.getImportance());
         assertNull(channel.getSound());
         assertFalse(channel.shouldVibrate());
         assertNull(notice.sound);
         assertNull(notice.vibrate);
         assertEquals(0, notice.defaults & (Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE));
-        assertNotNull(notice.getGroup());
+        assertNull(notice.getGroup());
         assertEquals(0, notice.flags & Notification.FLAG_GROUP_SUMMARY);
-        assertEquals(Notification.GROUP_ALERT_SUMMARY, notice.getGroupAlertBehavior());
+        assertNotNull(notice.fullScreenIntent);
         assertNotEquals(0, notice.flags & Notification.FLAG_LOCAL_ONLY);
         assertEquals(Notification.VISIBILITY_PUBLIC, notice.visibility);
         assertEquals("停止振动", notice.actions[0].title.toString());
@@ -134,6 +171,23 @@ public class WakeVibrationTest {
         assertFalse(WakeAlarmService.isRinging(target));
         assertEquals("fired", WakeAlarm.latest(context).state);
         assertNoAudio();
+    }
+
+    @Test public void customizedChannelKeepsSilentStopActionWithoutFullScreenPresentation() {
+        NotificationManager notices = context.getSystemService(NotificationManager.class);
+        NotificationChannel customized = new NotificationChannel(WakeAlarmService.CHANNEL, "起床振动提醒",
+                NotificationManager.IMPORTANCE_HIGH);
+        customized.setSound(Settings.System.DEFAULT_NOTIFICATION_URI, null);
+        customized.enableVibration(true);
+        notices.createNotificationChannel(customized);
+
+        WakeAlarmService service = deliver(scheduleAndGetDelivery());
+        Notification notice = shadowOf(service).getLastForegroundNotification();
+        assertNull(notice.fullScreenIntent);
+        assertNotNull(notice.getGroup());
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, notice.getGroupAlertBehavior());
+        assertEquals("停止振动", notice.actions[0].title.toString());
+        assertActive();
     }
 
     @Test public void alarmOnlyHomeActionSchedulesTheSameSilentVibrationWithoutStartingAudio() {
