@@ -4,8 +4,17 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -71,52 +80,60 @@ public final class WakeStopActivity extends Activity {
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                     | android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
-        NapPalette palette = "burgundy".equals(getSharedPreferences("appearance", MODE_PRIVATE)
-                .getString("palette", "light")) ? NapPalette.BURGUNDY : NapPalette.MIST;
         boolean wide = getResources().getConfiguration().screenWidthDp >= 668;
+        int ink = 0xff243944;
+        int secondary = 0xff4b6067;
+        int horizontalMargin = dp(20);
         LinearLayout page = column();
         page.setGravity(Gravity.CENTER_HORIZONTAL);
-        page.setBackgroundColor(palette.background);
+        page.setBackground(new MorningLight(getDrawable(R.drawable.noon_folio_mist), wide));
         page.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
                         | android.view.WindowInsets.Type.displayCutout());
-                view.setPadding(safe.left + dp(24), safe.top, safe.right + dp(24), safe.bottom + dp(38));
+                view.setPadding(safe.left + horizontalMargin, safe.top, safe.right + horizontalMargin,
+                        safe.bottom + dp(wide ? 54 : 52));
             } else {
-                view.setPadding(dp(24), 0, dp(24), dp(38));
+                view.setPadding(horizontalMargin, 0, horizontalMargin, dp(wide ? 54 : 52));
             }
             return insets;
         });
-        addSpace(page, wide ? 1 : 1.1f);
+        addSpace(page, wide ? 1 : 1.25f);
         LinearLayout center = column();
         center.setGravity(Gravity.CENTER_HORIZONTAL);
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_settings_clock);
-        icon.setColorFilter(palette.accent);
-        icon.setPadding(dp(15), dp(15), dp(15), dp(15));
-        icon.setBackground(surface(palette.raised, 28));
+        icon.setColorFilter(0xff345462);
+        icon.setPadding(dp(12), dp(12), dp(12), dp(12));
+        icon.setBackground(surface(0xffe0ebeb, 26));
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        center.addView(icon, dp(56), dp(56));
+        center.addView(icon, dp(48), dp(48));
         String time = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
                 .format(Instant.ofEpochMilli(alarmAt).atZone(ZoneId.systemDefault()));
-        TextView clock = text(time, 65, palette.text);
+        TextView clock = text(time, 76, ink);
         clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        add(center, clock, 14);
-        add(center, text("到起床时间了", 21, palette.muted), 12);
+        add(center, clock, 5);
+        add(center, text("到起床时间了", 22, secondary), 12);
         page.addView(center, MATCH, WRAP);
-        addSpace(page, wide ? .85f : 1.2f);
+        addSpace(page, wide ? 1.5f : 1.75f);
 
         Button stop = new Button(this);
-        stop.setText("停止振动");
+        String stopLabel = "停止振动";
+        android.text.SpannableString caption = new android.text.SpannableString("■   " + stopLabel);
+        caption.setSpan(new android.text.style.RelativeSizeSpan(.58f), 0, 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        stop.setText(caption);
+        stop.setContentDescription(stopLabel);
         stop.setTextSize(21);
-        stop.setTextColor(palette.onAccent);
+        stop.setTextColor(0xfff7faf8);
         stop.setAllCaps(false);
-        stop.setMinHeight(dp(64));
+        stop.setMinHeight(dp(getResources().getConfiguration().screenHeightDp >= 500 ? 102 : 64));
         stop.setPadding(dp(16), dp(8), dp(16), dp(8));
         stop.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF),
-                surface(palette.accent, 15), null));
+                surface(0xff315260, 23), null));
         stop.setStateListAnimator(null);
-        page.addView(stop, wide ? dp(390) : MATCH, WRAP);
+        int screenWidth = getResources().getConfiguration().screenWidthDp;
+        page.addView(stop, wide ? dp(Math.round(screenWidth * .685f)) : MATCH, WRAP);
         stop.setOnClickListener(v -> {
             if (WakeAlarmService.stopCurrent(alarmAt)) {
                 startActivity(new Intent(this, MainActivity.class)
@@ -131,8 +148,8 @@ public final class WakeStopActivity extends Activity {
                     | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(light, light);
         } else {
-            getWindow().setStatusBarColor(palette.background);
-            getWindow().setNavigationBarColor(palette.background);
+            getWindow().setStatusBarColor(0xffe5eeee);
+            getWindow().setNavigationBarColor(0xffe8efeb);
         }
         page.requestApplyInsets();
     }
@@ -177,6 +194,61 @@ public final class WakeStopActivity extends Activity {
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
         return shape;
+    }
+
+    private static final class MorningLight extends Drawable {
+        private final Drawable folio;
+        private final boolean wide;
+        private final Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fade = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Shader horizontalFade, verticalFade;
+        private final Rect art = new Rect();
+
+        MorningLight(Drawable folio, boolean wide) {
+            this.folio = folio;
+            this.wide = wide;
+            fade.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+        }
+
+        @Override protected void onBoundsChange(Rect bounds) {
+            int width = bounds.width(), height = bounds.height();
+            if (width == 0 || height == 0) return;
+            paper.setShader(new LinearGradient(0, bounds.top, 0, bounds.bottom,
+                    new int[]{0xffe5eeee, 0xfff5f4eb, 0xffe8efeb},
+                    new float[]{0, .60f, 1}, Shader.TileMode.CLAMP));
+            int left = bounds.left + Math.round(width * (wide ? .43f : .20f));
+            int top = bounds.top + Math.round(height * .04f);
+            int bottom = bounds.top + Math.round(height * (wide ? .60f : .57f));
+            art.set(left, top, bounds.right, bottom);
+            int artWidth = art.width(), artHeight = art.height();
+            int cropWidth = Math.max(artWidth, Math.round((float) artHeight * folio.getIntrinsicWidth()
+                    / folio.getIntrinsicHeight()));
+            int cropHeight = Math.max(artHeight, Math.round((float) artWidth * folio.getIntrinsicHeight()
+                    / folio.getIntrinsicWidth()));
+            folio.setBounds(art.right - cropWidth, art.top, art.right, art.top + cropHeight);
+            horizontalFade = new LinearGradient(left, 0, left + artWidth * .66f, 0,
+                    0x00ffffff, 0xd8ffffff, Shader.TileMode.CLAMP);
+            verticalFade = new LinearGradient(0, top, 0, bottom,
+                    new int[]{0x00ffffff, 0xf4ffffff, 0xf4ffffff, 0x00ffffff},
+                    new float[]{0, .26f, .59f, 1}, Shader.TileMode.CLAMP);
+        }
+
+        @Override public void draw(Canvas canvas) {
+            canvas.drawRect(getBounds(), paper);
+            if (art.isEmpty()) return;
+            int layer = canvas.saveLayer(art.left, art.top, art.right, art.bottom, null);
+            canvas.clipRect(art);
+            folio.draw(canvas);
+            fade.setShader(horizontalFade);
+            canvas.drawRect(art, fade);
+            fade.setShader(verticalFade);
+            canvas.drawRect(art, fade);
+            canvas.restoreToCount(layer);
+        }
+
+        @Override public void setAlpha(int alpha) { paper.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paper.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     private int dp(int value) {
