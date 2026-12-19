@@ -118,12 +118,8 @@ public final class WakeStopActivity extends Activity {
         addSpace(page, wide ? 1.5f : 1.75f);
 
         Button stop = new Button(this);
-        String stopLabel = "停止振动";
-        android.text.SpannableString caption = new android.text.SpannableString("■   " + stopLabel);
-        caption.setSpan(new android.text.style.RelativeSizeSpan(.58f), 0, 1,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        stop.setText(caption);
-        stop.setContentDescription(stopLabel);
+        stop.setText("停止振动");
+        stop.setGravity(Gravity.CENTER);
         stop.setTextSize(21);
         stop.setTextColor(0xfff7faf8);
         stop.setAllCaps(false);
